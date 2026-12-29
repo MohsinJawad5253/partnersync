@@ -13,18 +13,53 @@ Bash commands are tokenised with a small shell-aware parser (quotes, escapes, he
 substitution, operators). Anything the parser cannot understand is blocked ("when unsure, block").
 Words inside quoted data, such as a commit message, are data and do not trigger rules.
 """
+import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
+# Paths are normalised with pathkey() first: "./.claude/x" and ".claude/x" and "a/../.claude/x" all become
+# "/.claude/x/" so the patterns below see one form. (A bug in an earlier version used lstrip and missed these.)
 TEST_PATH = re.compile(
-    r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/tests?/)|(/__tests__/)|(/e2e/)|(/evals?/)|(/verified/)|(/\.claude/evidence/)|(/test-reports/)"
+    r"(\.(test|spec)\.[cm]?[jt]sx?/$)|(/tests?/)|(/__tests__/)|(/e2e/)|(/evals?/)|(/verified/)|(/\.claude/evidence/)|(/test-reports/)"
 )
 PROTECTED = re.compile(
-    r"(/\.claude/(settings[^/]*\.json|hooks/|agents/|skills/))|(/\.agents/)|(/\.githooks/)|(/\.github/)|(/\.claude/evidence/)|(/\.mcp\.json$)"
+    r"(/\.claude/(settings[^/]*\.json|hooks|agents|skills|evidence)/)|(/\.claude/$)|(/\.agents/)|(/\.githooks/)|(/\.github/)|(/\.mcp\.json/)"
 )
+SCRATCH = re.compile(r"^/(private/)?(tmp|var/folders)/")
+ENV_NAMES = (".env", ".env.local", ".env.production", ".env.development", ".env.test")
+
+
+def pathkey(p):
+    p = os.path.normpath(p) if p else "."
+    return "/" + p.lstrip("/") + "/"
+
+
+def env_glob(word):
+    """True for a glob word (.e*, .en?, .e[n]v, .*) that could match a real env file."""
+    base = os.path.basename(word.rstrip("/"))
+    if not re.search(r"[*?\[]", base):
+        return False
+    if not base.startswith("."):
+        return False
+    return any(fnmatch.fnmatchcase(n, base) for n in ENV_NAMES)
+
+
+def env_glob_tool(word):
+    """Glob and Grep tools match dotfiles, so a pattern such as *.env or **/.e* also counts."""
+    base = os.path.basename(word.rstrip("/"))
+    if base == ".env.example":
+        return False
+    if ENV_FILE.search(word):
+        return True
+    if not re.search(r"[*?\[]", base):
+        return False
+    if base.startswith(".") or "env" in base:
+        return any(fnmatch.fnmatchcase(n, base) for n in ENV_NAMES)
+    return False
 ENV_FILE = re.compile(r"(^|/)\.env(\.(?!example$)[^/]*)?$")
 
 MAIN_NAME = re.compile(r"(^|/)(main|master)$")
@@ -194,6 +229,8 @@ def tokenize(s):
                 w.text += d
                 i += 1
             continue
+        if c == "$" and i + 1 < n and s[i + 1] in "'\"":
+            raise Unsure("ANSI-C or locale quoting ($'...') is not understood")
         if c == "$" and s.startswith("$((", i):
             w = ensure()
             w.expand = True
@@ -429,6 +466,16 @@ def check_git(agent, argv, words, cwd, ctx):
     if sub not in KNOWN_GIT:
         raise Unsure(f"unknown git subcommand {sub!r} (could be an alias)")
     wi = i + 1  # index into words for expansion checks
+    if any(a.startswith(("--upload-pack", "--receive-pack", "--exec=", "--exec-path=")) for a in rest):
+        deny("git options that run a program (--upload-pack, --receive-pack, --exec) are not allowed")
+    if sub == "submodule" and "foreach" in rest:
+        deny("git submodule foreach runs arbitrary commands")
+    if sub == "bisect" and "run" in rest:
+        deny("git bisect run runs arbitrary commands")
+    if sub == "rebase" and any(a in ("--exec", "-x") or a.startswith("--exec=") for a in rest):
+        deny("git rebase --exec runs arbitrary commands")
+    if sub == "filter-branch":
+        deny("git filter-branch runs arbitrary shell filters")
     if sub == "push":
         if agent != "shipper":
             deny("only the shipper pushes, and only after a matching tester PASS")
@@ -455,7 +502,7 @@ def check_git(agent, argv, words, cwd, ctx):
             deny(why)
         return
     if sub == "commit":
-        if "--no-verify" in rest or "--no-gpg-sign" in rest or "n" in short_flags(rest):
+        if any(a.startswith("--no-v") and "--no-verify".startswith(a) for a in rest) or "--no-gpg-sign" in rest or "n" in short_flags(rest):
             deny("skipping hooks on commit (--no-verify, -n) is not allowed")
         if agent == "tester":
             staged = git("diff", "--cached", "--name-only", cwd=cwd).splitlines()
@@ -465,6 +512,11 @@ def check_git(agent, argv, words, cwd, ctx):
         return
     if sub == "merge":
         deny("merging is done by the owner")
+    if agent == "tester" and sub in ("stash", "apply", "restore", "rm", "mv", "clean", "reset", "update-index", "revert", "cherry-pick", "am", "read-tree", "checkout-index"):
+        deny(f"tester may not change tracked files with git {sub}")
+    if agent and sub in ("rm", "mv", "checkout", "restore", "reset", "clean", "apply", "update-index", "stash", "revert", "cherry-pick", "am", "read-tree", "checkout-index"):
+        if any(PROTECTED.search(pathkey(a)) for a in rest if not a.startswith("-")):
+            deny(f"git {sub} on guardrail, skill, CI, MCP or evidence files is not allowed for agents")
     if sub in ("pull", "rebase", "filter-branch", "filter-repo", "symbolic-ref") and agent:
         deny(f"git {sub} is not allowed for agents")
     if sub in ("checkout", "switch") and agent:
@@ -503,8 +555,22 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
     w0 = words[0]
     if w0.expand or w0.subst:
         raise Unsure("command name comes from a variable or substitution")
+    if re.search(r"[*?\[]", w0.text):
+        raise Unsure("glob characters in the command name")
     if name in ("sudo", "doas", "su"):
         deny("privileged commands are not allowed")
+    if agent:
+        check_writes(agent, name, argv, cwd)
+    for w in words:
+        if w.expand and re.search(r"\$\{?\w*(TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL)", w.text, re.I):
+            deny("secrets in environment variables are not read in the session")
+    if name == "printenv" or (name in ("set",) and len(argv) == 1) or (name in ("export", "declare", "typeset") and (len(argv) == 1 or "-p" in argv)):
+        deny("printing the environment is not allowed (it can hold secrets)")
+    if name in ("curl", "wget"):
+        if any(re.fullmatch(r"-[A-Za-z]*[XdFT]", a) or a.startswith(("--request", "--data", "--form", "--upload", "--post", "--json", "--method", "--body")) for a in argv[1:]):
+            deny("curl and wget may not send data or change requests (no POST, PUT, uploads)")
+        if any("api.github.com" in a for a in argv[1:]):
+            deny("the GitHub API is used only through gh")
     if name == "eval":
         if any(w.expand or w.subst for w in words[1:]):
             raise Unsure("eval with variables")
@@ -524,6 +590,8 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
         if script is not None:
             analyze_string(agent, script, cwd, depth + 1, ctx)
             return
+        if any(w.subst for w in words[1:]):
+            raise Unsure("a shell reading its script from a substitution")
         if seg.hds:
             for h in seg.hds:
                 analyze_string(agent, ctx["heredocs"][h]["body"], cwd, depth + 1, ctx)
@@ -563,8 +631,37 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
     if (seg.hds or seg.herestrings) and name not in DATA_READERS:
         raise Unsure(f"heredoc into {name}")
     if name in ("source", "."):
+        if any(w.subst for w in words[1:]):
+            raise Unsure("source reading from a substitution")
         if agent == "shipper":
             deny("shipper does not source scripts")
+    if name in ("npx", "pnpx", "bunx", "pnpm", "npm", "yarn", "bun"):
+        rest = argv[1:]
+        inner = None
+        if name in ("npx", "pnpx", "bunx"):
+            j = 0
+            while j < len(rest) and rest[j].startswith("-"):
+                j += 2 if rest[j] in ("-p", "--package") else 1
+            inner = rest[j:]
+        else:
+            for j, a in enumerate(rest):
+                if a in ("exec", "dlx", "x"):
+                    inner = rest[j + 1 :]
+                    while inner and inner[0].startswith("-"):
+                        inner = inner[2:] if inner[0] in ("-p", "--package") else inner[1:]
+                    break
+        if inner:
+            analyze_string(agent, " ".join(shlex.quote(a) for a in inner), cwd, depth + 1)
+    if name == "find":
+        for j, a in enumerate(argv):
+            if a in ("-exec", "-execdir", "-ok", "-okdir"):
+                inner = []
+                for b in argv[j + 1 :]:
+                    if b in (";", "+"):
+                        break
+                    inner.append(b)
+                if inner:
+                    analyze_string(agent, " ".join(shlex.quote(b) for b in inner), cwd, depth + 1)
     if name == "git":
         check_git(agent, argv, words, cwd, ctx)
     elif name == "gh":
@@ -588,7 +685,7 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
         targets = [a for a in argv[1:] if not a.startswith("-")]
         if recursive and any(t in ("/", "~", ".", "..", "*", ".git", "/Users", "$HOME") or t.rstrip("/") in (os.path.expanduser("~"), "") or t.endswith("/.git") for t in targets):
             deny("recursive delete of a dangerous path")
-    if name in READ_ENV_CMDS and any(ENV_FILE.search(a) for a in argv[1:]):
+    if name in READ_ENV_CMDS and any(ENV_FILE.search(a) or env_glob(a) for a in argv[1:]):
         deny("reading .env files is not allowed (credentials never appear in the session)")
     for op, target in seg.redirs:
         if target is not None and op in ("<",) and ENV_FILE.search(target.text):
@@ -611,11 +708,54 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
             t = target.text
             if target.expand or target.subst:
                 raise Unsure("redirect target from a variable")
-            if t == "/dev/null" or TEST_PATH.search("/" + t.lstrip("./")):
+            if t == "/dev/null" or TEST_PATH.search(pathkey(t)) or SCRATCH.search(os.path.abspath(os.path.join(cwd, t))):
                 continue
             deny(f"tester may not redirect output into {t}")
-        if op in (">", ">>", ">|", "&>") and target is not None and agent and PROTECTED.search("/" + target.text.lstrip("./")):
+        if op in (">", ">>", ">|", "&>") and target is not None and agent and PROTECTED.search(pathkey(target.text)):
             deny(f"agents may not redirect output into guardrail files: {target.text}")
+
+
+READ_ENV_EXTRA = None
+WRITERS = {
+    "cp", "mv", "rm", "ed", "ex", "vi", "vim", "nano", "chmod", "chown", "chgrp", "ln", "dd", "install", "touch", "patch",
+    "tee", "truncate", "rsync", "mkdir", "rmdir", "unlink", "shred", "sponge", "mkfifo", "tar", "unzip", "zip", "cpio",
+    "xattr", "chflags", "ditto",
+}
+RUN_OK = {".claude/hooks/test-blocks.sh", ".claude/hooks/guard.py"}
+
+
+def is_writer(name, argv):
+    args = argv[1:]
+    if name in WRITERS:
+        return True
+    if name == "sed":
+        return any(re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", a) or a.startswith("-i") or a == "--in-place" for a in args)
+    if name in ("awk", "gawk"):
+        return any(a == "-i" or a.startswith("-i") or a == "--inplace" for a in args)
+    if name == "perl":
+        return any(re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", a) for a in args)
+    if name == "find":
+        return any(a in ("-delete", "-fprint", "-fprintf", "-fls") for a in args)
+    return False
+
+
+def check_writes(agent, name, argv, cwd):
+    """Agents may not change guardrail files (builder, tester) or product files (tester) through shell tools."""
+    if agent == "shipper":
+        return
+    if not is_writer(name, argv):
+        return
+    paths = [a.split("=", 1)[1] if "=" in a and not a.startswith("/") else a for a in argv[1:] if not a.startswith("-")]
+    if name in ("cp", "ln", "install", "rsync", "ditto") and paths:
+        paths = paths[-1:]  # the others are only read
+    for a in paths:
+        key = pathkey(a)
+        if PROTECTED.search(key) and not (agent == "tester" and TEST_PATH.search(key)):
+            deny(f"{agent} may not change guardrail, skill, CI, MCP or evidence files with {name}: {a}")
+        if agent == "tester" and a != "/dev/null":
+            absolute = os.path.abspath(os.path.join(cwd, a))
+            if not (TEST_PATH.search(key) or SCRATCH.search(absolute)):
+                deny(f"tester may not change product files with {name}: {a}")
 
 
 def unwrap(words):
@@ -631,7 +771,7 @@ def unwrap(words):
             ws.pop(0)
             changed = True
             continue
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", t) and not ws[0].subst:
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", t):
             ws.pop(0)
             changed = True
             continue
@@ -646,13 +786,13 @@ def unwrap(words):
                     if ws:
                         ws.pop(0)
             changed = True
-        elif name in ("command", "builtin", "exec", "nohup", "stdbuf", "setsid", "time", "nice", "ionice", "timeout", "caffeinate"):
+        elif name in ("command", "builtin", "exec", "nohup", "stdbuf", "setsid", "time", "nice", "ionice", "timeout", "caffeinate", "busybox", "toybox", "watch", "unbuffer", "chronic"):
             ws.pop(0)
             if name == "command" and ws and ws[0].text in ("-v", "-V"):
                 return None
             while ws and ws[0].text.startswith("-"):
                 opt = ws.pop(0).text
-                if name in ("nice", "ionice", "stdbuf") and opt in ("-n", "-c", "-i", "-o", "-e", "-p", "-t") and ws:
+                if name in ("nice", "ionice", "stdbuf", "watch") and opt in ("-n", "-c", "-i", "-o", "-e", "-p", "-t") and ws:
                     ws.pop(0)
             if name == "timeout" and ws:
                 ws.pop(0)  # duration
@@ -689,6 +829,8 @@ def analyze_string(agent, cmd, cwd, depth, parent_ctx=None):
                     analyze_string(agent, m.group(1) or m.group(2), cwd, depth + 1)
         words = unwrap(seg.words)
         if not words:
+            if seg.words and clean_cmd_name(seg.words[0].text) in ("env", "printenv", "set", "export", "declare"):
+                deny("printing the environment is not allowed (it can hold secrets)")
             continue
         argv = [w.text for w in words]
         check_simple(agent, argv, words, seg, cwd, depth, ctx)
@@ -718,6 +860,7 @@ def shipper_whitelist(argv):
 # --------------------------------------------------------------------------------------
 def check_file(agent, path):
     p = path.replace("\\", "/")
+    k = pathkey(p)
     if ENV_FILE.search(p):
         deny("editing .env files is not allowed; the owner fills credentials")
     if agent is None:
@@ -725,11 +868,11 @@ def check_file(agent, path):
     if agent == "shipper":
         deny("shipper never edits files")
     if agent == "tester":
-        if not TEST_PATH.search(p):
+        if not TEST_PATH.search(k):
             deny(f"tester may only edit test files, evals, verified/ models or evidence, not {path}")
         return
     if agent == "builder":
-        if PROTECTED.search(p):
+        if PROTECTED.search(k):
             deny(f"builder may not edit guardrail, CI, MCP config or evidence files: {path}")
         return
     deny(f"unknown agent {agent}")
@@ -767,6 +910,14 @@ def check_mcp(agent, tool):
         deny(f"MCP tool {tool} is not recognised as read-only")
 
 
+def check_read(agent, tool, inp):
+    """Read, Grep and Glob must not open env files (credentials never appear in the session)."""
+    for key in ("file_path", "path", "glob", "pattern" if tool == "Glob" else "file_path"):
+        v = inp.get(key)
+        if isinstance(v, str) and v and env_glob_tool(v):
+            deny(f"{tool} may not touch .env files (the owner fills credentials; .env.example is fine)")
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -783,6 +934,8 @@ def main():
             analyze_string(agent, inp.get("command", ""), cwd, 0)
         elif tool in ("Edit", "Write", "NotebookEdit"):
             check_file(agent, inp.get("file_path") or inp.get("notebook_path") or "")
+        elif tool in ("Read", "Grep", "Glob"):
+            check_read(agent, tool, inp)
         elif tool.startswith("mcp__"):
             check_mcp(agent, tool)
     except Unsure as e:

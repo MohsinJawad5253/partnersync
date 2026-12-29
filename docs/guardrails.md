@@ -23,3 +23,14 @@ The agent hook (`.claude/hooks/guard.py`) and the git pre-push hook (`.githooks/
 ## Tests
 
 `bash .claude/hooks/test-blocks.sh` runs more than 250 cases. The bypass cases run for each of builder, tester, shipper and the main session: `bash -c`, `sh -c`, `eval`, heredoc into a shell, quoted flags and branch names, `HEAD:main`, `+refspec`, `git -C`, `git -c`, `env` and `command` prefixes, chaining, substitution, variables, and unparseable input. It also checks that harmless text passes and that MCP write actions are blocked. Add a case whenever a bypass is found.
+
+## Findings from the independent tester run (2026-12-30) and what changed
+
+The tester agent probed the guard with about 250 invented commands and found bypasses. Fixed and now tested:
+
+- Process substitution into a shell (`bash <(...)`, `source <(...)`), wrappers (`pnpm exec`, `pnpm dlx`, `npx`, `find -exec`, `git submodule foreach`, `git bisect run`, `busybox`), `$'...'` quoting, globs in the command name (`g* push`), the abbreviated flag `--no-v`, `git rebase --exec`, `git filter-branch`, git options that run a program (`--upload-pack`).
+- A path bug: `./.claude/...` and `.claude/...` were not recognised as protected, so shell redirects and file commands could change the guard, hooks, agent files, skills, MCP config and evidence. Paths are now normalised first. Agents can no longer change those files with `cp`, `mv`, `rm`, `ed`, `ex`, `chmod`, `ln`, `dd`, `tee`, `touch`, `sed -i`, `perl -pi`, `awk -i`, `git rm` and the like. The tester can change only test files, evidence and scratch folders.
+- `.env`: the hook now also runs for the Read, Grep and Glob tools (the matcher was missing them), and globs such as `.e*` or `.en?` count as `.env`. Per Claude Code's docs, matchers are unanchored regular expressions and `mcp__.*` matches all MCP tools; the hook also covers them now. Whether Grep and Glob skip ignored files when given a whole folder is unverified; do not rely on it.
+- `env`, `printenv`, `export -p`, `echo $...TOKEN...`, `curl` with POST or uploads, and any `curl` to the GitHub API are blocked.
+
+Still documented limits (not fixed, by design): the contents of script files and package scripts (`bash script.sh`, `make`, `pnpm run`), inline interpreter code built from pieces, `awk` programs that call `system()`, and anything that happens outside Claude Code tool calls. The shipper has no editing tools and a whitelist of commands. The main session can still run `git filter-repo` (used once to fix commit identities).

@@ -145,7 +145,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Description: shell-aware guard (quotes, `bash -c`, `eval`, heredocs, here-strings, `git -C/-c`, prefixes, chaining, substitution, variables; unsure means block), MCP tool rules, `docs/guardrails.md` stating it is a guardrail and protected main plus CI is the control, CLAUDE.md no-guesswork rule.
 - Acceptance: `bash .claude/hooks/test-blocks.sh` blocks every listed bypass for builder, tester, shipper and the main session, passes harmless text, blocks MCP writes and unknown MCP tools.
 - Depends on: P0-06, P0-07
-- Evidence: 275 cases pass locally (main session). Not yet checked by the tester agent.
+- Evidence: first tester run on 251d9c3 returned FAIL (undocumented bypasses, path-normalisation bug, Read/Grep/Glob and MCP not hooked, `.env` globs). Fixed in the main session (builders cannot edit hooks by design). 438 cases pass locally. Needs a new tester run.
 - ADR: 0013, 0022
 
 ### P0-15 Commit identity and publication re-scan
@@ -166,9 +166,19 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Evidence: manifest written; guard tests cover skill and `.mcp.json` edits.
 - ADR: 0016, 0022
 
+### P0-19 ADRs follow the ADR 0001 format
+
+- Status: testing
+- Description: tester finding F11: add missing Context, Options, Decision and Consequences headings to proposed ADRs without changing any decision.
+- Acceptance: every proposed ADR (0002-0006, 0008-0022) has the four headings; no decision changed.
+- Depends on: P0-10
+- Evidence: done by the builder agent (commit c9c0cc1); grep of headings clean.
+- Commit: c9c0cc1
+- ADR: 0001
+
 ### P0-17 Independent tester run
 
-- Status: todo
+- Status: building (first run: FAIL on 251d9c3; fixes under way)
 - Description: the tester agent verifies the exact final commit in a clean worktree. Confirm the builder, tester and shipper load and each one's restrictions hold.
 - Acceptance: tester PASS evidence for HEAD; each agent's restriction demonstrated.
 - Depends on: P0-01 to P0-16 (except P0-09 and the hosted part of P0-12, which wait for the owner)

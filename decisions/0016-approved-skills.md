@@ -49,3 +49,4 @@ The owner approved (2026-12-29) `supabase-postgres-best-practices` and `frontend
 ## Consequences
 
 - Installed skills live in `.claude/skills/` with a hash manifest and are reviewed in a pull request. Skills can change upstream, so updates are never automatic.
+- `find-skills` was already in the repository (`.agents/skills/find-skills`, `skills-lock.json`) before this work and is not one of the three installed here. Its text tells an agent to run the skills installer. Claude Code did not list it among available skills in this session, but whether it loads `.agents/skills` is unverified. The guard blocks every skills install, update or removal command regardless.
