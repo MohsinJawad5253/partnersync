@@ -15,7 +15,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Description: pnpm + Turborepo workspace, strict TypeScript, ESLint, Prettier, Vitest, one smoke package (`packages/domain`).
 - Acceptance: `pnpm check` (lint, format, typecheck, test, build) passes from a clean install. Node and package versions are pinned.
 - Depends on: none
-- Evidence: `pnpm check` passed in the main session (lint, format, 1 typecheck, 3 tests, build). Local Node 24.24.0 and pnpm 12.31.0 under `.tools/` (gitignored). Not yet verified by the tester.
+- Evidence: first clean-worktree check FAILED lint (`process is not defined` in tools/*.mjs, introduced by P0-04 and P0-12 scripts). Fixed in a follow-up commit (ESLint Node globals). After the fix `pnpm check` passes in a clean worktree: lint, format, typecheck, 3 tests, build. Local Node 24.24.0 and pnpm 12.31.0 under `.tools/` (gitignored). Checked by the main session only. The tester agent could not be used (see Open notes).
 - Commit: cf3c975
 - ADR: 0002
 
@@ -140,6 +140,8 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - ADR: 0017
 
 ## Open notes
+
+- The tester, builder and shipper agent files are not loaded in this session ("Agent type 'tester' not found"), although the docs say new agent files load without a restart. So no task here has an independent tester PASS and none is marked `verified`. Statuses stay `testing`. The first real tester run happens after Claude Code is restarted in this folder, on the final Phase 0 commit.
 
 - ADR 0021 records why SeaweedFS replaced MinIO in the local stack.
 - Phase 1 onward: tasks not yet defined. They are proposed and approved by the owner before each phase.
