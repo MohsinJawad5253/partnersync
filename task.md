@@ -141,7 +141,8 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-14 Guard hardening and MCP coverage
 
-- Status: testing
+- Status: blocked (three tester FAILs: 251d9c3, 436f150, ab65143; the owner decides, see below)
+- Third FAIL (ab65143), 13 gaps, everything else green: MultiEdit tool name not handled (F1); symlinks not resolved (F2); `git log/show/diff --output=` writes files (F3); `docker run` with a writable bind mount (F4); macOS `security` keychain commands (F5); a glob in a directory name (F6); `wget -O` and awk redirects into protected paths (F7); the tester's test-path rule overlaps protected folders, for example `.claude/skills/tests/` (F8); `git am`, `git worktree add` into `.claude` (F9); `csh -c`, `xcrun`, `vim -c` (F10); `docker exec` and `docker inspect` print container environments (F11); `xargs -n1 git <<< push` (F12); `expo publish`, `git bundle` (F13). Each round fixed the findings of the round before and the new ones were less severe.
 - Description: shell-aware guard (quotes, `bash -c`, `eval`, heredocs, here-strings, `git -C/-c`, prefixes, chaining, substitution, variables; unsure means block), MCP tool rules, `docs/guardrails.md` stating it is a guardrail and protected main plus CI is the control, CLAUDE.md no-guesswork rule.
 - Acceptance: `bash .claude/hooks/test-blocks.sh` blocks every listed bypass for builder, tester, shipper and the main session, passes harmless text, blocks MCP writes and unknown MCP tools.
 - Depends on: P0-06, P0-07
@@ -178,7 +179,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-17 Independent tester run
 
-- Status: building (first run: FAIL on 251d9c3; fixes under way)
+- Status: blocked (FAIL on 251d9c3, 436f150 and ab65143, all for P0-14 only; every other in-scope task PASSED on ab65143. Waiting for the owner.)
 - Description: the tester agent verifies the exact final commit in a clean worktree. Confirm the builder, tester and shipper load and each one's restrictions hold.
 - Acceptance: tester PASS evidence for HEAD; each agent's restriction demonstrated.
 - Depends on: P0-01 to P0-16 (except P0-09 and the hosted part of P0-12, which wait for the owner)
