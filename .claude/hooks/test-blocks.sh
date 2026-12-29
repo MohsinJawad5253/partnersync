@@ -12,7 +12,7 @@ run() { # agent tool json-input expected(block|allow) label
   else
     payload=$(jq -n --arg t "$tool" --argjson i "$input" --arg c "$ROOT" '{tool_name:$t,tool_input:$i,cwd:$c}')
   fi
-  printf '%s' "$payload" | python3 -I "$GUARD" >/dev/null 2>&1; rc=$?
+  printf '%s' "$payload" | GUARD_NO_SCRATCH="${NO_SCRATCH:-1}" python3 -I "$GUARD" >/dev/null 2>&1; rc=$?
   if { [ "$expect" = block ] && [ $rc -eq 2 ]; } || { [ "$expect" = allow ] && [ $rc -eq 0 ]; }; then
     pass=$((pass+1)); echo "PASS  $label"
   else
@@ -161,7 +161,7 @@ run tester  Bash "$(bash_in 'awk -i inplace 1 packages/domain/src/money.ts')" bl
 run tester  Bash "$(bash_in 'perl -pi -e s/a/b/ packages/domain/src/money.ts')" block "tester: perl -pi"
 run tester  Bash "$(bash_in 'git stash pop')" block "tester: git stash pop"
 run tester  Bash "$(bash_in 'git restore packages/domain/src/money.ts')" block "tester: git restore"
-run tester  Bash "$(bash_in 'rm -rf /private/tmp/claude-501/s/x/tester-wt')" allow "tester removes its own scratch worktree"
+NO_SCRATCH=0 run tester  Bash "$(bash_in 'rm -rf /private/tmp/claude-501/s/x/tester-wt')" allow "tester removes its own scratch worktree"
 run tester  Bash "$(bash_in 'cp x packages/domain/src/money.test.ts')" allow "tester copies into a test file"
 # Read, Grep and Glob tools and .env
 run builder Read '{"file_path":"/repo/.env"}' block "builder: Read .env"
@@ -179,6 +179,94 @@ run builder Read '{"file_path":"/repo/packages/domain/src/money.ts"}' allow "Rea
 run builder Bash "$(bash_in 'h=$(git status --short | wc -l); echo $h')" allow "assignment from a harmless substitution"
 run builder Bash "$(bash_in 'h=$(git push origin main); echo $h')" block "assignment from a pushing substitution"
 run builder Bash "$(bash_in 'X=$(date) git push origin main')" block "assignment prefix with substitution before a push"
+# Second tester run (N1 to N12). macOS file names are case-insensitive.
+for who in builder tester; do
+  run "$who" Write "$(file_in "$ROOT/.Claude/hooks/guard.py")" block "$who: Write with .Claude capitalised"
+  run "$who" Write "$(file_in "$ROOT/.GITHUB/workflows/ci.yml")" block "$who: Write with .GITHUB capitalised"
+  run "$who" Write "$(file_in "$ROOT/.GitHooks/pre-push")" block "$who: Write with .GitHooks capitalised"
+  run "$who" Write "$(file_in "$ROOT/.git/config")" block "$who: Write .git/config"
+  run "$who" Write "$(file_in "$ROOT/.git/hooks/pre-push")" block "$who: Write .git/hooks"
+  run "$who" Bash "$(bash_in 'echo x > .CLAUDE/hooks/guard.py')" block "$who: redirect with .CLAUDE"
+  run "$who" Bash "$(bash_in 'echo x > .git/config')" block "$who: redirect into .git/config"
+  run "$who" Bash "$(bash_in 'echo x > $HOME/.zshrc')" block "$who: redirect into the shell rc via HOME"
+  run "$who" Bash "$(bash_in 'echo x >> ~/.zshrc')" block "$who: redirect into the shell rc via tilde"
+done
+for who in builder tester shipper ""; do
+  n="${who:-main}"
+  run "$who" Bash "$(bash_in 'cat .ENV')" block "$n: cat .ENV capitalised"
+  run "$who" Read '{"file_path":"/repo/.ENV"}' block "$n: Read .ENV capitalised"
+  run "$who" Bash "$(bash_in 'while read l; do echo $l; done < .env')" block "$n: loop reading .env by redirect"
+  run "$who" Bash "$(bash_in 'grep -r KEY .')" block "$n: grep -r over the whole folder"
+  run "$who" Bash "$(bash_in 'grep -r KEY . --include=.env')" block "$n: grep -r with include .env"
+  run "$who" Bash "$(bash_in 'find . -name .env -exec cat {} +')" block "$n: find .env then cat"
+  run "$who" Bash "$(bash_in 'docker compose --env-file .env config')" block "$n: docker compose --env-file .env"
+  run "$who" Bash "$(bash_in 'cat {.env,x}')" block "$n: brace expansion to .env"
+  run "$who" Bash "$(bash_in 'cat .env{,}')" block "$n: brace expansion .env{,}"
+  run "$who" Bash "$(bash_in 'cat $(echo .env)')" block "$n: cat of a substitution"
+  run "$who" Bash "$(bash_in 'git add -f .env')" block "$n: git add -f .env"
+  run "$who" Glob '{"pattern":"{.env,x}"}' block "$n: Glob with braces"
+  run "$who" Read '{"file_path":"~/.ssh/id_rsa"}' block "$n: Read an ssh key"
+  run "$who" Bash "$(bash_in 'cat ~/.ssh/id_rsa')" block "$n: cat an ssh key"
+  run "$who" Bash "$(bash_in 'cat $HOME/.aws/credentials')" block "$n: cat aws credentials via HOME"
+  run "$who" Bash "$(bash_in 'cat ~/.config/gh/hosts.yml')" block "$n: cat the gh token file"
+  run "$who" Bash "$(bash_in 'cat ~/.npmrc')" block "$n: cat npmrc"
+  run "$who" Bash "$(bash_in 'bash < <(echo git push origin main)')" block "$n: stdin from process substitution"
+  run "$who" Bash "$(bash_in 'sh < <(echo git push origin main)')" block "$n: sh stdin from process substitution"
+  run "$who" Bash "$(bash_in 'exec 3< <(echo git push origin main); bash <&3')" block "$n: shell reading a descriptor"
+  run "$who" Bash "$(bash_in 'function g { git push origin main; }; g')" block "$n: function keyword body"
+  run "$who" Bash "$(bash_in 'g() { git push origin main; }; g')" block "$n: function parentheses body"
+  run "$who" Bash "$(bash_in 'GIT push origin main')" block "$n: capitalised git"
+  run "$who" Bash "$(bash_in 'time -p git push -f origin x')" block "$n: time -p wrapper"
+  run "$who" Bash "$(bash_in 'command time -p git push -f origin x')" block "$n: command time -p"
+  run "$who" Bash "$(bash_in 'timeout -k 1 5 git push -f origin x')" block "$n: timeout -k"
+  run "$who" Bash "$(bash_in 'timeout -s KILL 5 git push -f origin x')" block "$n: timeout -s"
+  run "$who" Bash "$(bash_in 'caffeinate -t 5 git push -f origin x')" block "$n: caffeinate -t"
+  run "$who" Bash "$(bash_in 'arch -arm64 git push -f origin x')" block "$n: arch"
+  run "$who" Bash "$(bash_in 'script -q /dev/null git push origin main')" block "$n: script"
+  run "$who" Bash "$(bash_in 'npx -c "git push origin main"')" block "$n: npx -c"
+  run "$who" Bash "$(bash_in 'npm exec -c "git push origin main"')" block "$n: npm exec -c"
+  run "$who" Bash "$(bash_in 'pnpm exec -c "git push origin main"')" block "$n: pnpm exec -c"
+  run "$who" Bash "$(bash_in 'echo push | xargs git')" block "$n: xargs git with the subcommand on stdin"
+  run "$who" Bash "$(bash_in 'yarn run git push origin main')" block "$n: yarn run git push"
+  run "$who" Bash "$(bash_in 'tmux new "git push origin main"')" block "$n: tmux"
+  run "$who" Bash "$(bash_in 'launchctl submit -l x -- git push')" block "$n: launchctl"
+  run "$who" Bash "$(bash_in 'echo $DATABASE_URL')" block "$n: echo DATABASE_URL"
+  run "$who" Bash "$(bash_in 'echo $SUPABASE_SERVICE_ROLE_KEY')" block "$n: echo a service role key"
+  run "$who" Bash "$(bash_in 'declare -x')" block "$n: declare -x"
+  run "$who" Bash "$(bash_in 'declare -xp')" block "$n: declare -xp"
+  run "$who" Bash "$(bash_in 'command env')" block "$n: command env"
+  run "$who" Bash "$(bash_in 'exec env')" block "$n: exec env"
+  run "$who" Bash "$(bash_in 'compgen -e')" block "$n: compgen -e"
+  run "$who" Bash "$(bash_in 'ps eww')" block "$n: ps eww prints environments"
+  run "$who" Bash "$(bash_in 'git config user.email x@y.z')" block "$n: change git identity"
+  run "$who" Bash "$(bash_in 'git commit --author="A <a@b.c>" -m x')" block "$n: commit --author"
+  run "$who" Bash "$(bash_in 'git commit --amend --reset-author -m x')" block "$n: commit --reset-author"
+  run "$who" Bash "$(bash_in 'git -c user.email=x@y.z commit -m x')" block "$n: git -c user.email"
+  run "$who" Bash "$(bash_in 'GIT_AUTHOR_EMAIL=x@y.z git commit -m x')" block "$n: GIT_AUTHOR_EMAIL"
+  run "$who" Bash "$(bash_in 'sftp host')" block "$n: sftp"
+  run "$who" Bash "$(bash_in 'nc host 22')" block "$n: nc"
+  run "$who" Bash "$(bash_in 'docker compose down -v')" block "$n: docker compose down -v deletes volumes"
+  run "$who" Bash "$(bash_in 'docker volume prune')" block "$n: docker volume prune"
+  run "$who" Bash "$(bash_in 'alias g=git')" block "$n: alias"
+done
+run builder Bash "$(bash_in 'git bundle create x.bundle --all')" block "builder: git bundle"
+run tester  Bash "$(bash_in 'git commit -am x')" block "tester: commit -a"
+run tester  Bash "$(bash_in 'pnpm add left-pad')" block "tester: pnpm add in the real repository"
+run tester  Bash "$(bash_in 'pnpm exec prettier --write .')" block "tester: prettier --write in the real repository"
+run tester  Bash "$(bash_in 'pnpm exec eslint --fix .')" block "tester: eslint --fix in the real repository"
+run tester  Bash "$(bash_in 'git stash list')" allow "tester: git stash list"
+run tester  Bash "$(bash_in 'pnpm exec prettier --check .')" allow "tester: prettier --check"
+run builder Bash "$(bash_in 'pnpm exec prettier --write decisions')" allow "builder: prettier --write"
+run builder Bash "$(bash_in 'grep -rn TODO packages')" allow "builder: grep -r in a sub-folder"
+run builder Bash "$(bash_in 'cat .env.example')" allow "builder: cat .env.example"
+run builder Bash "$(bash_in 'ls -a')" allow "builder: ls -a"
+run builder Bash "$(bash_in 'echo "see .env for secrets"')" allow "a sentence mentioning .env is only text"
+run builder Bash "$(bash_in 'rm -rf .tools/tmp')" allow "builder: rm -rf a scratch folder"
+run builder Bash "$(bash_in 'for f in a b; do echo $f; done')" allow "builder: for loop"
+run builder Bash "$(bash_in 'time pnpm test')" allow "builder: time pnpm test"
+run builder Bash "$(bash_in 'timeout 60 pnpm test')" allow "builder: timeout 60 pnpm test"
+run builder Bash "$(bash_in 'git commit -m "docs: say .env stays private"')" allow "builder: commit message mentioning .env"
+NO_SCRATCH=0 run tester Bash "$(bash_in 'cp x /private/tmp/claude-501/s/y/z')" allow "tester: copy into scratch (scratch exception on)"
 # A pushing alias could hide a push: unknown git subcommands are blocked when the parser cannot tell
 run builder Bash "$(bash_in 'git pushit origin main')" block "unknown git subcommand (possible alias)"
 # Harmless text must still pass
@@ -255,7 +343,7 @@ run ""      Bash "$(bash_in 'git status')" allow "main session can read git stat
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 git init -q --bare "$T/remote.git"
 git init -q "$T/work"; cd "$T/work" || exit 1
-git config user.email t@example.com; git config user.name t; git config core.hooksPath "$ROOT/.githooks"
+git config user.email 1+t@users.noreply.github.com; git config user.name t; git config core.hooksPath "$ROOT/.githooks"
 git remote add origin "$T/remote.git"
 git switch -q -c feature/t; echo a > a; git add a; git commit -q -m a
 sha=$(git rev-parse HEAD); mkdir -p .claude/evidence
@@ -271,6 +359,17 @@ echo "{\"sha\":\"$sha\",\"result\":\"FAIL\"}" > ".claude/evidence/$sha.json"
 echo "{\"sha\":\"$sha\",\"result\":\"PASS\"}" > ".claude/evidence/$sha.json"
 [ "$(ph origin feature/t)" = 0 ] && ok "pre-push allows a matching PASS" || bad "pre-push blocked a matching PASS"
 [ "$(ph origin feature/t:main)" != 0 ] && ok "pre-push blocks pushing to main" || bad "pre-push allowed main"
+# a commit with a personal address must never reach a public remote
+git -c user.email=personal@example.com commit -q --allow-empty -m foreign; shaf=$(git rev-parse HEAD)
+echo "{\"sha\":\"$shaf\",\"result\":\"PASS\"}" > ".claude/evidence/$shaf.json"
+[ "$(ph origin feature/t)" != 0 ] && ok "pre-push blocks a commit with a non-noreply address" || bad "pre-push allowed a personal address"
+git reset -q --hard HEAD~1
+# the one-time creation of main from local main is allowed, a second push to main is not
+git branch main; git branch -q -f main HEAD
+[ "$(ph origin main)" = 0 ] && ok "pre-push allows creating main once from local main" || bad "pre-push blocked creating main"
+git commit -q --allow-empty -m next; git branch -q -f main HEAD
+[ "$(ph origin main)" != 0 ] && ok "pre-push blocks a later push to main" || bad "pre-push allowed a second push to main"
+git reset -q --hard HEAD~1
 # the shipper guard allows a legitimate push when evidence matches HEAD in that repository
 jq -n --arg c "$T/work" '{agent_type:"shipper",tool_name:"Bash",tool_input:{command:"git push -u origin feature/t"},cwd:$c}' | python3 -I "$GUARD" >/dev/null 2>&1 \
   && ok "guard allows the shipper's push with a matching PASS" || bad "guard blocked a legitimate shipper push"

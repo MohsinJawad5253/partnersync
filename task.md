@@ -145,7 +145,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Description: shell-aware guard (quotes, `bash -c`, `eval`, heredocs, here-strings, `git -C/-c`, prefixes, chaining, substitution, variables; unsure means block), MCP tool rules, `docs/guardrails.md` stating it is a guardrail and protected main plus CI is the control, CLAUDE.md no-guesswork rule.
 - Acceptance: `bash .claude/hooks/test-blocks.sh` blocks every listed bypass for builder, tester, shipper and the main session, passes harmless text, blocks MCP writes and unknown MCP tools.
 - Depends on: P0-06, P0-07
-- Evidence: first tester run on 251d9c3 returned FAIL (undocumented bypasses, path-normalisation bug, Read/Grep/Glob and MCP not hooked, `.env` globs). Fixed in the main session (builders cannot edit hooks by design). 438 cases pass locally. Needs a new tester run.
+- Evidence: first tester run on 251d9c3 returned FAIL (undocumented bypasses, path-normalisation bug, Read/Grep/Glob and MCP not hooked, `.env` globs). Fixed in the main session (builders cannot edit hooks by design). Second tester run (436f150) also FAILED (case-insensitive paths, stdin and function forms, wrapper options, `.env` readers, identity changes, writes inside the repository's hidden git folder). Round 3 fixes: 697 cases pass; the pre-push hook now checks commit identities. Remaining long-tail bypass classes are documented in `docs/guardrails.md` for the owner to accept. Needs a third tester run.
 - ADR: 0013, 0022
 
 ### P0-15 Commit identity and publication re-scan

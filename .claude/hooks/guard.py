@@ -28,19 +28,50 @@ TEST_PATH = re.compile(
 )
 PROTECTED = re.compile(
     r"(/\.claude/(settings[^/]*\.json|hooks|agents|skills|evidence)/)|(/\.claude/$)|(/\.agents/)|(/\.githooks/)|(/\.github/)|(/\.mcp\.json/)"
+    r"|(/\.git/)|(/\.(zshrc|bashrc|zprofile|zshenv|bash_profile|profile)/)"
+)
+# Credentials and key stores that agents never read (compared in lower case after pathkey()).
+SECRET_PATH = re.compile(
+    r"(/\.ssh/)|(/\.aws/)|(/\.gnupg/)|(/\.config/gh/)|(/\.npmrc/)|(/\.netrc/)|(/\.docker/config\.json/)|(/\.kube/)"
+    r"|(/library/keychains/)|(/\.git-credentials/)"
 )
 SCRATCH = re.compile(r"^/(private/)?(tmp|var/folders)/")
+HOME = os.path.expanduser("~")
+
+
+def in_scratch(p):
+    """The tester may work freely in throwaway folders. Tests switch this off with GUARD_NO_SCRATCH=1."""
+    return os.environ.get("GUARD_NO_SCRATCH") != "1" and bool(SCRATCH.search(p))
+
+
+def expand_home(p):
+    p = p.replace("${HOME}", HOME).replace("$HOME", HOME)
+    if p == "~" or p.startswith("~/"):
+        p = HOME + p[1:]
+    return p
+
+
+def brace_expand(w, limit=64):
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", w)
+    if not m:
+        return [w]
+    out = []
+    for part in m.group(1).split(","):
+        out += brace_expand(w[: m.start()] + part + w[m.end() :], limit)
+        if len(out) > limit:
+            break
+    return out[:limit]
 ENV_NAMES = (".env", ".env.local", ".env.production", ".env.development", ".env.test")
 
 
 def pathkey(p):
-    p = os.path.normpath(p) if p else "."
-    return "/" + p.lstrip("/") + "/"
+    p = os.path.normpath(expand_home(p)) if p else "."
+    return ("/" + p.lstrip("/") + "/").lower()
 
 
 def env_glob(word):
     """True for a glob word (.e*, .en?, .e[n]v, .*) that could match a real env file."""
-    base = os.path.basename(word.rstrip("/"))
+    base = os.path.basename(word.rstrip("/")).lower()
     if not re.search(r"[*?\[]", base):
         return False
     if not base.startswith("."):
@@ -48,19 +79,26 @@ def env_glob(word):
     return any(fnmatch.fnmatchcase(n, base) for n in ENV_NAMES)
 
 
+def env_file_word(w):
+    """A word that names or could expand to an env file (case-insensitive, braces, globs). .env.example is fine."""
+    return any(ENV_FILE.search(c) or env_glob(c) for c in brace_expand(w))
+
+
 def env_glob_tool(word):
     """Glob and Grep tools match dotfiles, so a pattern such as *.env or **/.e* also counts."""
-    base = os.path.basename(word.rstrip("/"))
-    if base == ".env.example":
-        return False
-    if ENV_FILE.search(word):
-        return True
-    if not re.search(r"[*?\[]", base):
-        return False
-    if base.startswith(".") or "env" in base:
-        return any(fnmatch.fnmatchcase(n, base) for n in ENV_NAMES)
+    for cand in brace_expand(word):
+        base = os.path.basename(cand.rstrip("/")).lower()
+        if base == ".env.example":
+            continue
+        if ENV_FILE.search(cand):
+            return True
+        if not re.search(r"[*?\[]", base):
+            continue
+        if base.startswith(".") or "env" in base:
+            if any(fnmatch.fnmatchcase(n, base) for n in ENV_NAMES):
+                return True
     return False
-ENV_FILE = re.compile(r"(^|/)\.env(\.(?!example$)[^/]*)?$")
+ENV_FILE = re.compile(r"(^|/)\.env(\.(?!example$)[^/]*)?$", re.I)
 
 MAIN_NAME = re.compile(r"(^|/)(main|master)$")
 
@@ -370,8 +408,22 @@ def segments(toks):
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
 INTERPRETERS = {"python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "osascript", "pwsh", "lua", "tsx", "ts-node"}
 DATA_READERS = {"cat", "tee", "git", "jq", "sed", "awk", "tr", "wc", "sort", "head", "tail", "grep", "rg", "base64", "cut", "uniq", "less", "more", "sponge", "xargs", "diff", "gh"}
-KEEP_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "coproc"}
-SKIP_WORDS = {"fi", "done", "}", "for", "case", "esac", "select", "in", "function"}
+KEEP_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
+SKIP_WORDS = {"fi", "done", "}", "for", "case", "esac", "select", "in"}
+# Programs that run other programs, open remote shells or schedule work: not for agents.
+NO_RUN = {
+    "arch", "script", "lldb", "gdb", "strace", "dtruss", "dtrace", "tmux", "screen", "expect", "launchctl", "nc", "ncat",
+    "netcat", "sftp", "ftp", "telnet", "socat", "at", "crontab", "alias", "shopt", "compgen",
+}
+WRAPPER_VALUE_OPTS = {
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
+    "caffeinate": {"-t", "-w"},
+    "nice": {"-n"},
+    "ionice": {"-c", "-n", "-p", "-t"},
+    "stdbuf": {"-i", "-o", "-e"},
+    "watch": {"-n", "-d"},
+    "time": {"-f", "-o"},
+}
 KNOWN_GIT = {
     "add", "am", "apply", "archive", "bisect", "blame", "branch", "cat-file", "check-ignore", "checkout", "cherry-pick",
     "clean", "clone", "commit", "config", "count-objects", "describe", "diff", "diff-tree", "fetch", "filter-branch",
@@ -390,7 +442,7 @@ SHIPPER_GIT_READ = {"status", "log", "rev-parse", "diff", "show"}
 
 
 def clean_cmd_name(t):
-    return os.path.basename(t)
+    return os.path.basename(t).lower()  # macOS file names are case-insensitive: "GIT" runs git
 
 
 def scan_code(code, agent):
@@ -461,7 +513,7 @@ def check_git(agent, argv, words, cwd, ctx):
         deny("git global options (-C, -c, --git-dir, --work-tree) are not allowed with push")
     for kv in cfg:
         key = kv.split("=", 1)[0].lower()
-        if re.match(r"^(core\.(hookspath|sshcommand|fsmonitor|pager|editor|askpass)|alias\.|include|protocol\.|credential\.helper|filter\.)", key):
+        if re.match(r"^(core\.|alias\.|include|protocol\.|credential\.|filter\.|user\.|author\.|committer\.|url\.|http\.|safe\.)", key):
             deny(f"git -c {key} is not allowed")
     if sub not in KNOWN_GIT:
         raise Unsure(f"unknown git subcommand {sub!r} (could be an alias)")
@@ -502,6 +554,10 @@ def check_git(agent, argv, words, cwd, ctx):
             deny(why)
         return
     if sub == "commit":
+        if any(a.startswith("--author") or a == "--reset-author" for a in rest):
+            deny("commit identity is set by the owner's git config, not per commit")
+        if agent == "tester" and ("a" in short_flags(rest) or "--all" in rest):
+            deny("tester commits only staged test files (no commit -a)")
         if any(a.startswith("--no-v") and "--no-verify".startswith(a) for a in rest) or "--no-gpg-sign" in rest or "n" in short_flags(rest):
             deny("skipping hooks on commit (--no-verify, -n) is not allowed")
         if agent == "tester":
@@ -512,7 +568,11 @@ def check_git(agent, argv, words, cwd, ctx):
         return
     if sub == "merge":
         deny("merging is done by the owner")
-    if agent == "tester" and sub in ("stash", "apply", "restore", "rm", "mv", "clean", "reset", "update-index", "revert", "cherry-pick", "am", "read-tree", "checkout-index"):
+    if agent == "tester" and sub == "commit" and ("a" in short_flags(rest) or "--all" in rest):
+        deny("tester commits only staged test files (no commit -a)")
+    if agent == "tester" and sub == "stash" and rest[:1] in (["list"], ["show"]):
+        pass
+    elif agent == "tester" and sub in ("stash", "apply", "restore", "rm", "mv", "clean", "reset", "update-index", "revert", "cherry-pick", "am", "read-tree", "checkout-index"):
         deny(f"tester may not change tracked files with git {sub}")
     if agent and sub in ("rm", "mv", "checkout", "restore", "reset", "clean", "apply", "update-index", "stash", "revert", "cherry-pick", "am", "read-tree", "checkout-index"):
         if any(PROTECTED.search(pathkey(a)) for a in rest if not a.startswith("-")):
@@ -533,8 +593,12 @@ def check_git(agent, argv, words, cwd, ctx):
         changing_flag = any(a in ("--unset", "--unset-all", "--replace-all", "--add", "--edit", "-e", "--rename-section", "--remove-section") for a in rest)
         positional = [a for a in rest if not a.startswith("-")]
         reading = not changing_flag and (any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in rest) or len(positional) == 1)
-        if not reading and re.search(r"hookspath|^alias\.|\balias\.", joined):
-            deny("changing git hooks path or aliases is not allowed")
+        if not reading and re.search(r"hookspath|^alias\.|\balias\.|\buser\.|author|committer|\bcore\.|credential|\burl\.", joined):
+            deny("changing git hooks path, aliases, identity or credentials is not allowed")
+    if sub == "bundle" and agent:
+        deny("agents do not create git bundles (they copy the whole history)")
+    if sub == "commit" and any(a.startswith("--author") or a == "--reset-author" for a in rest):
+        deny("commit identity is set by the owner's git config, not per commit")
     if sub == "remote" and agent and rest and rest[0] in ("add", "set-url", "remove", "rm", "rename"):
         deny("agents do not change remotes")
 
@@ -559,10 +623,45 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
         raise Unsure("glob characters in the command name")
     if name in ("sudo", "doas", "su"):
         deny("privileged commands are not allowed")
+    if name in NO_RUN:
+        deny(f"{name} runs other programs, opens remote shells or schedules work; not allowed")
     if agent:
         check_writes(agent, name, argv, cwd)
+    safe_for_names = name in ("ls", "test", "[", "stat", "echo", "printf", "basename", "dirname", "which", "true", "false") or (
+        name == "git" and argv[1:2] in (["status"], ["check-ignore"], ["ls-files"], ["log"], ["rev-parse"])
+    )
+    if not safe_for_names:
+        for a in argv[1:]:
+            if env_file_word(a):
+                deny("env files are never opened, copied or listed by agents or the main session (the owner fills .env; .env.example is fine)")
+            if SECRET_PATH.search(pathkey(a)):
+                deny("credential and key folders (.ssh, .aws, .config/gh, ...) are not read or copied in the session")
+        if name in READ_ENV_CMDS and any(w.expand or w.subst for w in words[1:]):
+            raise Unsure("a file reader whose arguments come from a variable or substitution")
+    if name == "ps" and any(re.fullmatch(r"-?[aeuxwf]*e[aeuxwf]*", a) and not a.startswith("-") for a in argv[1:]):
+        deny("ps with the BSD e flag prints environments")
+    if name in ("declare", "typeset", "export", "readonly") and any(re.fullmatch(r"-[a-zA-Z]*[xp][a-zA-Z]*", a) for a in argv[1:]):
+        deny("printing exported variables is not allowed (it can hold secrets)")
+    if name == "docker" and (
+        (argv[1:3] in (["compose", "down"], ["compose-down"]) and any(a in ("-v", "--volumes") for a in argv))
+        or argv[1:3] in (["volume", "rm"], ["volume", "prune"], ["system", "prune"])
+    ):
+        deny("deleting Docker volumes needs the owner's yes")
+    if name == "grep" and any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*", a) or a == "--recursive" for a in argv[1:]):
+        targets = [a for a in argv[1:] if not a.startswith("-")][1:]
+        if not targets or any(os.path.normpath(a) in (".", "..", "/") or os.path.abspath(os.path.join(cwd, a)) == os.path.abspath(cwd) for a in targets):
+            deny("grep -r over the whole folder could read .env; name a sub-folder or use rg")
+    if name == "rg" and any(a in ("-u", "-uu", "-uuu", "--no-ignore", "--hidden", "--no-ignore-vcs", "-.") for a in argv[1:]):
+        deny("rg options that search ignored or hidden files could read .env")
+    if name == "yarn" and len(argv) > 1:
+        rest = argv[1:]
+        inner = rest[1:] if rest[0] in ("run", "exec", "dlx") else rest
+        if inner and inner[0] in ("git", "gh", "supabase", "vercel", "docker", "bash", "sh"):
+            analyze_string(agent, " ".join(shlex.quote(a) for a in inner), cwd, depth + 1)
+    if seg.piped_in and len(argv) == 1 and name in ("git", "gh", "supabase", "docker", "pnpm", "npm", "npx"):
+        raise Unsure("a subcommand may arrive on standard input")
     for w in words:
-        if w.expand and re.search(r"\$\{?\w*(TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL)", w.text, re.I):
+        if w.expand and re.search(r"\$\{?\w*(TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|DATABASE|_URL|_KEY|SERVICE_ROLE|ACCESS)", w.text, re.I):
             deny("secrets in environment variables are not read in the session")
     if name == "printenv" or (name in ("set",) and len(argv) == 1) or (name in ("export", "declare", "typeset") and (len(argv) == 1 or "-p" in argv)):
         deny("printing the environment is not allowed (it can hold secrets)")
@@ -592,6 +691,8 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
             return
         if any(w.subst for w in words[1:]):
             raise Unsure("a shell reading its script from a substitution")
+        if any(op in ("<&", "<<<") for op, _ in seg.redirs):
+            raise Unsure("a shell reading commands from a file descriptor")
         if seg.hds:
             for h in seg.hds:
                 analyze_string(agent, ctx["heredocs"][h]["body"], cwd, depth + 1, ctx)
@@ -650,6 +751,8 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
                     while inner and inner[0].startswith("-"):
                         inner = inner[2:] if inner[0] in ("-p", "--package") else inner[1:]
                     break
+        if any(a in ("-c", "--call", "--shell-mode") for a in rest):
+            raise Unsure("a package runner executing a shell string")
         if inner:
             analyze_string(agent, " ".join(shlex.quote(a) for a in inner), cwd, depth + 1)
     if name == "find":
@@ -685,13 +788,14 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
         targets = [a for a in argv[1:] if not a.startswith("-")]
         if recursive and any(t in ("/", "~", ".", "..", "*", ".git", "/Users", "$HOME") or t.rstrip("/") in (os.path.expanduser("~"), "") or t.endswith("/.git") for t in targets):
             deny("recursive delete of a dangerous path")
-    if name in READ_ENV_CMDS and any(ENV_FILE.search(a) or env_glob(a) for a in argv[1:]):
-        deny("reading .env files is not allowed (credentials never appear in the session)")
-    for op, target in seg.redirs:
-        if target is not None and op in ("<",) and ENV_FILE.search(target.text):
-            deny("reading .env files is not allowed")
     if agent == "builder" and name == "gh":
         deny("builder does not use gh")
+    if agent == "tester" and not in_scratch(os.path.abspath(cwd)):
+        # in the real repository the tester only reads and runs checks; in a throwaway worktree it may format and install
+        if any(a in ("--write", "--fix", "-w") for a in argv[1:]) or (
+            name in ("pnpm", "npm", "yarn") and any(a in ("add", "remove", "rm", "update", "up", "upgrade", "patch", "format", "fmt") for a in argv[1:3])
+        ):
+            deny("tester may not rewrite files with --write, --fix or package changes in the real repository; use a scratch worktree")
     if agent == "tester":
         if name == "sed" and any(re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", a) or a.startswith("-i") or a == "--in-place" for a in argv[1:]):
             deny("tester may not rewrite files with sed -i")
@@ -708,7 +812,7 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
             t = target.text
             if target.expand or target.subst:
                 raise Unsure("redirect target from a variable")
-            if t == "/dev/null" or TEST_PATH.search(pathkey(t)) or SCRATCH.search(os.path.abspath(os.path.join(cwd, t))):
+            if t == "/dev/null" or TEST_PATH.search(pathkey(t)) or in_scratch(os.path.abspath(os.path.join(cwd, t))):
                 continue
             deny(f"tester may not redirect output into {t}")
         if op in (">", ">>", ">|", "&>") and target is not None and agent and PROTECTED.search(pathkey(target.text)):
@@ -754,7 +858,7 @@ def check_writes(agent, name, argv, cwd):
             deny(f"{agent} may not change guardrail, skill, CI, MCP or evidence files with {name}: {a}")
         if agent == "tester" and a != "/dev/null":
             absolute = os.path.abspath(os.path.join(cwd, a))
-            if not (TEST_PATH.search(key) or SCRATCH.search(absolute)):
+            if not (TEST_PATH.search(key) or in_scratch(absolute)):
                 deny(f"tester may not change product files with {name}: {a}")
 
 
@@ -769,6 +873,12 @@ def unwrap(words):
             return None
         if t in KEEP_WORDS:
             ws.pop(0)
+            changed = True
+            continue
+        if t == "function":
+            ws.pop(0)
+            if ws:
+                ws.pop(0)  # the function name; its body follows in the same or the next segments
             changed = True
             continue
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", t):
@@ -786,13 +896,13 @@ def unwrap(words):
                     if ws:
                         ws.pop(0)
             changed = True
-        elif name in ("command", "builtin", "exec", "nohup", "stdbuf", "setsid", "time", "nice", "ionice", "timeout", "caffeinate", "busybox", "toybox", "watch", "unbuffer", "chronic"):
+        elif name in ("command", "builtin", "exec", "nohup", "stdbuf", "setsid", "time", "nice", "ionice", "timeout", "caffeinate", "busybox", "toybox", "watch", "unbuffer", "chronic", "coproc"):
             ws.pop(0)
             if name == "command" and ws and ws[0].text in ("-v", "-V"):
                 return None
             while ws and ws[0].text.startswith("-"):
                 opt = ws.pop(0).text
-                if name in ("nice", "ionice", "stdbuf", "watch") and opt in ("-n", "-c", "-i", "-o", "-e", "-p", "-t") and ws:
+                if opt in WRAPPER_VALUE_OPTS.get(name, ()) and ws:
                     ws.pop(0)
             if name == "timeout" and ws:
                 ws.pop(0)  # duration
@@ -806,6 +916,8 @@ def unwrap(words):
                 if opt in ("-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a") and ws:
                     ws.pop(0)
             changed = True
+    if ws and re.match(r"^[-\d]", ws[0].text):
+        raise Unsure("a wrapper option the parser does not understand")
     return ws or None
 
 
@@ -827,9 +939,21 @@ def analyze_string(agent, cmd, cwd, depth, parent_ctx=None):
                 # unquoted heredoc bodies expand substitutions
                 for m in re.finditer(r"\$\(([^()]*)\)|`([^`]*)`", body):
                     analyze_string(agent, m.group(1) or m.group(2), cwd, depth + 1)
+        for op, target in seg.redirs:
+            if op in ("<", "<&") and target is not None:
+                if target.subst or (op == "<&" and not target.text.lstrip("-").isdigit()):
+                    raise Unsure("input redirected from a substitution")
+                if env_file_word(target.text) or SECRET_PATH.search(pathkey(target.text)):
+                    deny("reading .env files or credential folders is not allowed")
+        for w in seg.words:
+            m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)=.*", w.text)
+            if not m:
+                break
+            if re.match(r"(GIT_(AUTHOR|COMMITTER|CONFIG|SSH|EXEC|DIR|ASKPASS|PAGER|EDITOR|SEQUENCE|WORK_TREE)|EDITOR$|VISUAL$|PAGER$|LD_|DYLD_|BASH_ENV$|ENV$|PATH$|SHELL$)", m.group(1)):
+                deny(f"setting {m.group(1)} in a command is not allowed (it can change identities or run programs)")
         words = unwrap(seg.words)
         if not words:
-            if seg.words and clean_cmd_name(seg.words[0].text) in ("env", "printenv", "set", "export", "declare"):
+            if any(clean_cmd_name(w.text) in ("env", "printenv", "set", "export", "declare", "typeset", "readonly") for w in seg.words):
                 deny("printing the environment is not allowed (it can hold secrets)")
             continue
         argv = [w.text for w in words]
@@ -916,6 +1040,8 @@ def check_read(agent, tool, inp):
         v = inp.get(key)
         if isinstance(v, str) and v and env_glob_tool(v):
             deny(f"{tool} may not touch .env files (the owner fills credentials; .env.example is fine)")
+        if isinstance(v, str) and v and SECRET_PATH.search(pathkey(v)):
+            deny(f"{tool} may not read credential or key folders such as .ssh, .aws, .config/gh")
 
 
 def main():

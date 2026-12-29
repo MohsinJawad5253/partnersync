@@ -25,6 +25,8 @@ In Terminal, in the project folder:
 2. Check what will go: `git log main --stat` (one commit: `.gitignore`, `skills-lock.json`, the find-skills skill).
 3. `git push -u origin main`
 
+The repository's pre-push hook allows exactly this: creating `main` once, from the local `main` branch. It also checks that every commit uses your GitHub noreply address. No `--no-verify` is needed.
+
 The agents cannot push to `main`; this is the only direct push.
 
 ## 3. Feature branch, PR and CI

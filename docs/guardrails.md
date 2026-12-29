@@ -34,3 +34,22 @@ The tester agent probed the guard with about 250 invented commands and found byp
 - `env`, `printenv`, `export -p`, `echo $...TOKEN...`, `curl` with POST or uploads, and any `curl` to the GitHub API are blocked.
 
 Still documented limits (not fixed, by design): the contents of script files and package scripts (`bash script.sh`, `make`, `pnpm run`), inline interpreter code built from pieces, `awk` programs that call `system()`, and anything that happens outside Claude Code tool calls. The shipper has no editing tools and a whitelist of commands. The main session can still run `git filter-repo` (used once to fix commit identities).
+
+### Second tester run: fixed in the same way
+
+- File names on macOS are case-insensitive, so `.CLAUDE`, `.GitHooks` and `.ENV` reached the protected files. Paths and command names are now compared in lower case. `.git/` (config and hooks) and shell start-up files are protected, and `~` and `$HOME` are expanded before checking.
+- `bash < <(...)`, a shell reading from a file descriptor, `function name { ...; }`, wrapper options (`time -p`, `timeout -k 1 5`, `caffeinate -t`; anything the parser cannot read now blocks), `npx -c`, `npm exec -c`, `yarn run git ...`, `xargs git` with the subcommand on stdin, and programs that run other programs or open remote shells (`arch`, `script`, `tmux`, `screen`, `launchctl`, `nc`, `sftp`, `expect`, debuggers) are blocked.
+- Any command that names an env file, a brace or glob that can expand to one, or a credential folder (`.ssh`, `.aws`, `.config/gh`, `.npmrc`) is blocked, except `ls`, `test`, `stat`, `echo` and read-only git status commands. `grep -r` over the whole folder and `rg` options that search ignored files are blocked. Printing the environment (`declare -x`, `compgen -e`, `ps eww`, variables whose names look like secrets or URLs) is blocked.
+- Agents cannot change git identity (`git config user.*`, `--author`, `--reset-author`, `GIT_AUTHOR_*`). The pre-push hook also refuses any commit whose author or committer is not a GitHub noreply address, and allows creating `main` only once, from the local `main` branch, so the owner's first push of `main` needs no `--no-verify`.
+- The tester may not use `commit -a`, `--write`, `--fix`, or package-manager changes in the real repository. In a throwaway folder under the system temp directory it may do anything, because that folder is deleted afterwards. `GUARD_NO_SCRATCH=1` turns this exception off; the tests do that.
+
+### Documented limits that remain (decision for the owner)
+
+A pattern-based guard has a long tail. These are known and accepted unless the owner asks for a stricter design:
+
+- Script files, package scripts and Makefiles; interpreter code built from pieces; `awk` programs that call `system()`.
+- Any other program that can run commands in a way not listed above. The list of wrappers and runners grows with each test run; it will never be complete.
+- Tester writes through formatters or compilers outside the listed flags (for example `tsc --outDir`).
+- Aliases across separate Bash calls do not exist; `alias` is blocked anyway.
+
+A stricter design is possible: an allow-list for the builder and tester (only named commands such as `pnpm`, `git add/commit/status/diff/log`, `node`, `docker compose ps`), so unknown commands are refused. It would block more legitimate work. The decision that matters is the same as before: protected `main`, required CI and the owner's merge are the control that does not depend on this file.
