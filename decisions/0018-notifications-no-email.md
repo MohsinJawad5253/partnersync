@@ -7,6 +7,14 @@
 
 Render's free tier blocks outbound SMTP ports. Resend's free tier only sends to the account owner without a verified domain. Docs for Mailjet, SMTP2GO and Brevo did not confirm domain-less sending to arbitrary recipients. A message sent through a third party with a `gmail.com` From address usually fails DMARC alignment (my own knowledge, not from docs).
 
+## Options
+
+- Email from Render: outbound SMTP ports are blocked on the free tier.
+- Resend free tier: sends only to the account owner without a verified domain.
+- Mailjet, SMTP2GO or Brevo: domain-less sending to arbitrary recipients is unconfirmed (unverified).
+- Third party with a `gmail.com` From address: usually fails DMARC alignment (author's own knowledge, unverified).
+- No email in v1, in-app alerts plus optional push, with a `Mailer` interface kept for later: chosen.
+
 ## Decision
 
 - No email in v1. In-app alerts are the reliable channel. Push (Expo push service, free of charge, no SLA) is an extra.

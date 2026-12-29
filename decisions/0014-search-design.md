@@ -3,6 +3,17 @@
 - Status: proposed
 - Date: 2026-12-29
 
+## Context
+
+Users search MOU text and ask questions that must cite page and clause. Free-tier storage and embedding limits apply (ADR 0007, `docs/free-tier-limits.md`). A separate vector database is out of scope for v1 (plan.md section 10).
+
+## Options
+
+- Full-text search only: always available, no meaning-based matching.
+- Vector search only: depends on embeddings, which are optional.
+- Hybrid full-text plus vector with reciprocal rank fusion: chosen.
+- Vector index: exact distance first, or HNSW from the start. HNSW cannot lead with `organization_id` and tenant filtering can reduce recall, so HNSW or per-tenant partial indexes wait for measurements.
+
 ## Decision
 
 - Hybrid: Postgres full-text (tsvector, GIN) plus vector similarity, fused with reciprocal rank.

@@ -3,6 +3,17 @@
 - Status: proposed (shortfall rules and worked examples need the owner's approval before Phase 4)
 - Date: 2026-12-29
 
+## Context
+
+Payments must never be counted twice or silently rewritten, amendments must not change what was already paid, and shortfall rules need the owner's approval before Phase 4 (see Status).
+
+## Options
+
+- Edit ledger entries in place to correct them: loses history. Rejected in favour of reversing entries with a reason.
+- Store shortfall by changing the original installment amounts: risks counting the total owed twice. Rejected in favour of derived views.
+- Rewrite installments that already have payments when an MOU is amended: rejected in favour of frozen installments and adjustment installments.
+- Create the project, installments and obligations in several separate steps: rejected in favour of one transactional, idempotent activation. No other alternative was weighed in detail; revisit if the Consequences prove costly.
+
 ## Decision
 
 - Payments are an append-only ledger. Corrections are reversing entries with a reason.

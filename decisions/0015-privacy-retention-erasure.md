@@ -7,6 +7,13 @@
 
 Personal data: user names and emails, session data, contact persons named inside MOUs, audit log actors. Demo data is synthetic. These rules apply before any real data.
 
+## Options
+
+- Delete a user's rows on request: breaks the append-only audit log. Rejected in favour of pseudonymisation (tombstone name and email, id kept).
+- Store personal values in the audit log: rejected in favour of actor ids and field names only.
+- Rely on backups expiring: erased data survives until then, so a minimal erasure log is kept and replayed after a restore.
+- Fixed retention periods: rejected in favour of configurable per-organisation retention with proposed defaults.
+
 ## Decision
 
 - Retention is configurable per organisation. Proposed defaults: audit log 7 years, ledger 8 years, MOU documents for the contract life plus 8 years, sessions 30 days, job payloads 30 days, LLM logs hold no document text.

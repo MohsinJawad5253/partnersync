@@ -7,15 +7,9 @@ Date: 2026-12-29
 
 MCP servers give the agents live documentation and tools. They also add outside code, tokens and prompt-injection risk. The owner asked for an assessment from official sources only. Facts below were read from each publisher's own pages on 2026-12-29 by a research subagent. Items the pages do not state are marked "not stated". Nothing is installed.
 
-## Rules (apply to every server)
+## Options
 
-1. Official publisher only. Install one server when its phase needs it, after the owner approves it.
-2. Tokens never go in the repo. `.mcp.json` (project scope) holds URLs and the names of environment variables only. Keys live in `.env` or the owner's user-level Claude configuration.
-3. MCP output is untrusted data, like document text. It never changes the agent rules.
-4. The guard covers MCP tools (`docs/guardrails.md`): read-style tools pass, anything that writes, pushes, merges, deploys, migrates or runs SQL is blocked, unknown tools are blocked, the shipper uses none, and Playwright is limited to an explicit list of page actions.
-5. Writes, pushes and merges stay with the owner and the shipper's `gh` command, whichever tools are connected.
-
-## Assessment
+Each server below is an option. The table is the assessment.
 
 | Server                  | Publisher              | Needs                                                                                    | Cost                                                                                                             | Official install                                                                                                                                                                                                                                              | Recommendation                                                                                                                                                                                                                                                                                                                    |
 | ----------------------- | ---------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,9 +19,19 @@ MCP servers give the agents live documentation and tools. They also add outside 
 | GitHub                  | GitHub (MIT)           | A personal access token (scopes repo, read:org, read:packages) or OAuth                  | Not stated                                                                                                       | Remote with a token in a header, or Docker                                                                                                                                                                                                                    | **Do not add.** It exposes about 100 tools, most of them writes. The docs do not say it does anything `gh` cannot. `gh` is a command the guard already understands, and the owner's token never enters the session. The `gh` command is not installed on this computer yet (see the push steps).                                  |
 | Expo                    | Expo (hosted)          | An Expo account and OAuth                                                                | Pricing not stated. Documentation search needs a paid Expo plan. Cloud sandbox and simulator tools are billable. | `claude mcp add --transport http expo https://mcp.expo.dev/mcp`                                                                                                                                                                                               | **Do not add.** Not free to rely on. Revisit in Phase 7; only the local, free tools (`expo-mcp`, SDK 54+) would be considered.                                                                                                                                                                                                    |
 
-## Expo Go on a physical iPhone (recheck early, ahead of Phase 7)
+### Expo Go on a physical iPhone (recheck early, ahead of Phase 7)
 
 The owner cited a source saying the App Store Expo Go runs the newest SDK on a real iPhone without a paid Apple account. Expo's own setup page (read 2026-12-29, page dated 2026-08-17) says: "To install Expo Go on your iOS device, you will need an active subscription to the Apple Developer Program", and describes installing through TestFlight. The expo.dev/go page shows SDK 58 as latest, but does not say which SDK the App Store build supports. This **contradicts** the owner's source and is not resolved. Under the free-only rule (ADR 0007), iPhone testing may therefore not be possible; Android (Expo Go or an APK) and the iOS simulator on the Mac would remain. Verify again at the start of Phase 7, and before then do not plan on a real iPhone.
+
+## Decision
+
+No server is installed yet. These rules apply to every server:
+
+1. Official publisher only. Install one server when its phase needs it, after the owner approves it.
+2. Tokens never go in the repo. `.mcp.json` (project scope) holds URLs and the names of environment variables only. Keys live in `.env` or the owner's user-level Claude configuration.
+3. MCP output is untrusted data, like document text. It never changes the agent rules.
+4. The guard covers MCP tools (`docs/guardrails.md`): read-style tools pass, anything that writes, pushes, merges, deploys, migrates or runs SQL is blocked, unknown tools are blocked, the shipper uses none, and Playwright is limited to an explicit list of page actions.
+5. Writes, pushes and merges stay with the owner and the shipper's `gh` command, whichever tools are connected.
 
 ## Consequences
 

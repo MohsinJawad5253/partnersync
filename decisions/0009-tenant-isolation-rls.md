@@ -7,6 +7,12 @@
 
 Every tenant table has `organization_id`, enforced in the API and by RLS. Supabase's default role bypasses RLS, so the app needs its own role.
 
+## Options
+
+- Use Supabase's default role for the app: it bypasses RLS, so RLS would not apply to the app. Rejected.
+- A dedicated bypass role for flows that run before an organisation is known (login, invitations): rejected in favour of a few narrow `SECURITY DEFINER` functions.
+- App and worker roles without BYPASSRLS, `FORCE ROW LEVEL SECURITY` and per-transaction `app.org_id`, plus the narrow functions: chosen.
+
 ## Decision
 
 - Policy: `organization_id = NULLIF(current_setting('app.org_id', true), '')::uuid` with `FORCE ROW LEVEL SECURITY`. A missing or empty setting returns zero rows.

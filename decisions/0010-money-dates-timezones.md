@@ -3,6 +3,17 @@
 - Status: proposed
 - Date: 2026-12-29
 
+## Context
+
+Payments, installments and contract deadlines depend on exact amounts and on what "today" means in the organisation's time zone (plan.md assumptions A2 and A3: rupees only, default zone Asia/Kolkata).
+
+## Options
+
+- Money as floating point numbers: rounding errors. Rejected.
+- Money as whole paise in `bigint`: chosen.
+- Contract dates as timestamps: they shift across time zones. Rejected in favour of SQL `date`.
+- Domain functions that read the system clock: not testable at time zone boundaries. Rejected in favour of an explicit clock argument.
+
 ## Decision
 
 - Money is whole paise in `bigint` columns, never floats. Currency column kept, only INR in v1. In TypeScript, a branded `bigint` (Paise) is the proposed representation. The smoke module in `packages/domain` may change in Phase 4.

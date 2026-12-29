@@ -7,6 +7,12 @@
 
 Rattle (github.com/anthropics/rattle) is described on its repository page as a research preview that is not maintained, is not security audited, targets x86-64 Linux without glibc, and is built with Bazel. Only that page was read, not the guide.
 
+## Options
+
+- Run the Rattle spike in Phase 0: rejected (moved to Phase 4 in plan v2).
+- Rattle spike at the start of Phase 4, limited to 2 days: chosen.
+- If it fails: Lean 4 or Dafny models, or property-based tests (fast-check) alone.
+
 ## Decision
 
 - The Rattle spike is deferred to the start of Phase 4 and limited to 2 days. Phase 0 only records this decision.

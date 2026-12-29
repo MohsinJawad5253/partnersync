@@ -3,6 +3,17 @@
 - Status: proposed
 - Date: 2026-12-29
 
+## Context
+
+The owner wants one task at a time to go through build, independent test and shipping without the agents merging or pushing to `main` on their own. Agent prompts can be ignored or bypassed, so rules need enforcement outside the prompts.
+
+## Options
+
+- Prompts alone: rejected (see Decision).
+- One agent that builds, tests and ships: no independent check. Rejected in favour of three agents with separate rights.
+- Three agents plus PreToolUse hooks, a `pre-push` hook, CI and protected `main`: chosen. Local hooks can be bypassed, so CI and protected `main` are the real control.
+- Tester evidence inside the commit: changes HEAD. Rejected in favour of a gitignored file outside the commit tree.
+
 ## Decision
 
 Three agents in `.claude/agents/`, coordinated by the main session one task at a time.

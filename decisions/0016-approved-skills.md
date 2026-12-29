@@ -7,7 +7,9 @@
 
 Skills were searched with the find-skills skill (`npx skills find`, plus owner-scoped searches for official publishers). For every recommended candidate the SKILL.md and all bundled files were downloaded into a scratch folder and read, and nothing was executed. Install counts are from the search results on 2026-12-29.
 
-## Recommended (3)
+## Options
+
+### Recommended (3)
 
 1. `supabase/agent-skills@supabase-postgres-best-practices`
    - Source and publisher: Supabase (official), MIT licence, v1.1.1. 533.9K installs.
@@ -25,7 +27,7 @@ Skills were searched with the find-skills skill (`npx skills find`, plus owner-s
    - Files: SKILL.md and a licence file. No scripts.
    - Why we need it: UI design quality for the review screen and dashboard. Covers the UI design area.
 
-## Considered, not recommended now
+### Considered, not recommended now
 
 - `vercel-labs/agent-skills@vercel-react-best-practices` (1M installs): this session already has the same Vercel guidance as a plugin skill, so installing would overlap.
 - `anthropics/knowledge-work-plugins@accessibility-review` (5.3K installs, Anthropic): a one-file WCAG 2.1 AA checklist. We target WCAG 2.2 AA and plan axe checks, and web-design-guidelines overlaps. Add in Phase 8 only if needed.

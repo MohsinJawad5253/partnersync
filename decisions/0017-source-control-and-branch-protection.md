@@ -7,6 +7,12 @@
 
 The owner chose a public GitHub repository because protected branches are free only on public repositories (owner's statement; GitHub's docs confirm rulesets are public-only on the Free plan, the branch-protection plan page was not read).
 
+## Options
+
+- Private repository: protected branches are free only on public repositories (owner's statement; see Context).
+- Public repository: chosen by the owner.
+- Local-only repository: no CI and no branch protection. No alternative was weighed in detail beyond this; revisit if the Consequences prove costly.
+
 ## Decision
 
 - Public repo, default branch `main`. Work happens on feature branches and pull requests. The owner merges.
