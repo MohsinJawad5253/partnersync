@@ -14,6 +14,7 @@ substitution, operators). Anything the parser cannot understand is blocked ("whe
 Words inside quoted data, such as a commit message, are data and do not trigger rules.
 """
 import fnmatch
+import glob
 import json
 import os
 import re
@@ -64,9 +65,43 @@ def brace_expand(w, limit=64):
 ENV_NAMES = (".env", ".env.local", ".env.production", ".env.development", ".env.test")
 
 
+CWD = os.getcwd()
+GUARD_ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+EVIDENCE = re.compile(r"/\.claude/evidence/")
+
+
+def repo_root_of(q):
+    d = q
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        nd = os.path.dirname(d)
+        if nd == d:
+            return None
+        d = nd
+
+
 def pathkey(p):
-    p = os.path.normpath(expand_home(p)) if p else "."
-    return ("/" + p.lstrip("/") + "/").lower()
+    """One normal form for a path: symlinks resolved, relative to the enclosing git checkout, lower case."""
+    q = expand_home(p) if p else "."
+    if not os.path.isabs(q):
+        q = os.path.join(CWD, q)
+    q = os.path.realpath(q)
+    root = repo_root_of(q)
+    rel = os.path.relpath(q, root) if root else q.lstrip("/")
+    rel = "" if rel == "." else rel
+    return ("/" + rel.lstrip("/") + "/").lower()
+
+
+def pathkeys(p):
+    """Keys for a path word; a glob (.cl*, .claude/hoo*/x) is expanded against the real folder contents too."""
+    q = expand_home(p) if p else "."
+    if re.search(r"[*?\[]", q):
+        base = q if os.path.isabs(q) else os.path.join(CWD, q)
+        hits = glob.glob(base)
+        if hits:
+            return [pathkey(h) for h in hits] + [pathkey(p)]
+    return [pathkey(p)]
 
 
 def env_glob(word):
@@ -405,7 +440,7 @@ def segments(toks):
 # --------------------------------------------------------------------------------------
 # Rules
 # --------------------------------------------------------------------------------------
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh"}
 INTERPRETERS = {"python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "osascript", "pwsh", "lua", "tsx", "ts-node"}
 DATA_READERS = {"cat", "tee", "git", "jq", "sed", "awk", "tr", "wc", "sort", "head", "tail", "grep", "rg", "base64", "cut", "uniq", "less", "more", "sponge", "xargs", "diff", "gh"}
 KEEP_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
@@ -413,7 +448,8 @@ SKIP_WORDS = {"fi", "done", "}", "for", "case", "esac", "select", "in"}
 # Programs that run other programs, open remote shells or schedule work: not for agents.
 NO_RUN = {
     "arch", "script", "lldb", "gdb", "strace", "dtruss", "dtrace", "tmux", "screen", "expect", "launchctl", "nc", "ncat",
-    "netcat", "sftp", "ftp", "telnet", "socat", "at", "crontab", "alias", "shopt", "compgen",
+    "netcat", "sftp", "ftp", "telnet", "socat", "at", "crontab", "alias", "shopt", "compgen", "security", "dscl",
+    "vi", "vim", "nvim", "emacs", "nano", "ed", "ex",
 }
 WRAPPER_VALUE_OPTS = {
     "timeout": {"-k", "-s", "--kill-after", "--signal"},
@@ -423,6 +459,7 @@ WRAPPER_VALUE_OPTS = {
     "stdbuf": {"-i", "-o", "-e"},
     "watch": {"-n", "-d"},
     "time": {"-f", "-o"},
+    "xcrun": {"-sdk", "--sdk", "-toolchain", "--toolchain"},
 }
 KNOWN_GIT = {
     "add", "am", "apply", "archive", "bisect", "blame", "branch", "cat-file", "check-ignore", "checkout", "cherry-pick",
@@ -453,7 +490,9 @@ def scan_code(code, agent):
         deny("interpreter code mentions a GitHub write action")
     if re.search(r"\b(vercel|flyctl|supabase|terraform|kubectl)\b", code):
         deny("interpreter code mentions a deploy or cloud tool")
-    if agent and re.search(r"\.claude/(hooks|agents|settings|evidence)|\.githooks|\.github/", code):
+    if re.search(r"keychain|find-generic-password|find-internet-password", code, re.I):
+        deny("interpreter code mentions the keychain")
+    if agent and re.search(r"\.claude/(hooks|agents|skills|settings|evidence)|\.githooks|\.github/", code):
         deny("interpreter code touches guardrail files")
 
 
@@ -520,6 +559,10 @@ def check_git(agent, argv, words, cwd, ctx):
     wi = i + 1  # index into words for expansion checks
     if any(a.startswith(("--upload-pack", "--receive-pack", "--exec=", "--exec-path=")) for a in rest):
         deny("git options that run a program (--upload-pack, --receive-pack, --exec) are not allowed")
+    if any(a == "--output" or a.startswith(("--output=", "--output-directory")) for a in rest):
+        deny("git --output writes files and is not allowed")
+    if sub in ("archive", "format-patch") and any(a == "-o" or (a.startswith("-o") and not a.startswith("--")) for a in rest):
+        deny(f"git {sub} -o writes files and is not allowed")
     if sub == "submodule" and "foreach" in rest:
         deny("git submodule foreach runs arbitrary commands")
     if sub == "bisect" and "run" in rest:
@@ -574,10 +617,10 @@ def check_git(agent, argv, words, cwd, ctx):
         pass
     elif agent == "tester" and sub in ("stash", "apply", "restore", "rm", "mv", "clean", "reset", "update-index", "revert", "cherry-pick", "am", "read-tree", "checkout-index"):
         deny(f"tester may not change tracked files with git {sub}")
-    if agent and sub in ("rm", "mv", "checkout", "restore", "reset", "clean", "apply", "update-index", "stash", "revert", "cherry-pick", "am", "read-tree", "checkout-index"):
-        if any(PROTECTED.search(pathkey(a)) for a in rest if not a.startswith("-")):
+    if agent and sub in ("rm", "mv", "checkout", "restore", "reset", "clean", "apply", "update-index", "stash", "revert", "cherry-pick", "am", "read-tree", "checkout-index", "worktree", "clone", "init", "archive", "format-patch", "bundle", "submodule", "hash-object"):
+        if any(PROTECTED.search(k) for a in rest if not a.startswith("-") for k in pathkeys(a)):
             deny(f"git {sub} on guardrail, skill, CI, MCP or evidence files is not allowed for agents")
-    if sub in ("pull", "rebase", "filter-branch", "filter-repo", "symbolic-ref") and agent:
+    if sub in ("pull", "rebase", "filter-branch", "filter-repo", "symbolic-ref", "am") and agent:
         deny(f"git {sub} is not allowed for agents")
     if sub in ("checkout", "switch") and agent:
         if any(MAIN_NAME.search(a) for a in rest if not a.startswith("-")):
@@ -625,8 +668,11 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
         deny("privileged commands are not allowed")
     if name in NO_RUN:
         deny(f"{name} runs other programs, opens remote shells or schedules work; not allowed")
+    if name in ("docker", "podman"):
+        check_docker(argv, cwd)
     if agent:
         check_writes(agent, name, argv, cwd)
+        check_mentions(agent, name, argv)
     safe_for_names = name in ("ls", "test", "[", "stat", "echo", "printf", "basename", "dirname", "which", "true", "false") or (
         name == "git" and argv[1:2] in (["status"], ["check-ignore"], ["ls-files"], ["log"], ["rev-parse"])
     )
@@ -658,7 +704,9 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
         inner = rest[1:] if rest[0] in ("run", "exec", "dlx") else rest
         if inner and inner[0] in ("git", "gh", "supabase", "vercel", "docker", "bash", "sh"):
             analyze_string(agent, " ".join(shlex.quote(a) for a in inner), cwd, depth + 1)
-    if seg.piped_in and len(argv) == 1 and name in ("git", "gh", "supabase", "docker", "pnpm", "npm", "npx"):
+    if len(argv) == 1 and name in ("git", "gh", "supabase", "docker", "pnpm", "npm", "npx") and (
+        seg.piped_in or seg.herestrings or seg.hds or any(op in ("<", "<<<") for op, _ in seg.redirs)
+    ):
         raise Unsure("a subcommand may arrive on standard input")
     for w in words:
         if w.expand and re.search(r"\$\{?\w*(TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|DATABASE|_URL|_KEY|SERVICE_ROLE|ACCESS)", w.text, re.I):
@@ -670,6 +718,8 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
             deny("curl and wget may not send data or change requests (no POST, PUT, uploads)")
         if any("api.github.com" in a for a in argv[1:]):
             deny("the GitHub API is used only through gh")
+        if agent and any(PROTECTED.search(k) or ENV_FILE.search(k.rstrip("/")) for a in argv[1:] if not a.startswith("-") for k in pathkeys(a.split("=", 1)[-1])):
+            deny("curl and wget may not write into protected or env files")
     if name == "eval":
         if any(w.expand or w.subst for w in words[1:]):
             raise Unsure("eval with variables")
@@ -774,6 +824,8 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
     elif name == "supabase":
         if not all(a in ("--version", "-v", "--help", "-h", "help") for a in argv[1:]) or len(argv) == 1:
             deny("supabase CLI commands can change a cloud project; the owner does that")
+    elif name == "expo" and argv[1:2] in (["publish"], ["upload"], ["login"], ["logout"]):
+        deny("expo publish, upload and account commands need the owner's yes")
     elif name == "eas":
         if not (len(argv) >= 2 and argv[1] == "whoami") and not (argv[1:2] == ["build"] and "--local" in argv):
             deny("eas commands other than whoami and local builds need the owner's yes")
@@ -808,15 +860,17 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
         if name == "git" and argv[1:2] == ["checkout"] and "--" in argv:
             deny("tester may not rewrite files with git checkout --")
     for op, target in seg.redirs:
-        if op in (">", ">>", ">|", "&>") and target is not None and agent == "tester":
-            t = target.text
-            if target.expand or target.subst:
-                raise Unsure("redirect target from a variable")
-            if t == "/dev/null" or TEST_PATH.search(pathkey(t)) or in_scratch(os.path.abspath(os.path.join(cwd, t))):
-                continue
-            deny(f"tester may not redirect output into {t}")
-        if op in (">", ">>", ">|", "&>") and target is not None and agent and PROTECTED.search(pathkey(target.text)):
-            deny(f"agents may not redirect output into guardrail files: {target.text}")
+        if op not in (">", ">>", ">|", "&>") or target is None or not agent:
+            continue
+        t = target.text
+        if (target.expand or target.subst) and agent == "tester":
+            raise Unsure("redirect target from a variable")
+        keys = pathkeys(t)
+        if any(PROTECTED.search(k) and not (agent == "tester" and EVIDENCE.search(k)) for k in keys):
+            deny(f"agents may not redirect output into guardrail, skill, CI, MCP, git or evidence files: {t}")
+        if agent == "tester" and t != "/dev/null":
+            if not (any(TEST_PATH.search(k) for k in keys) or in_scratch(os.path.abspath(os.path.join(cwd, t)))):
+                deny(f"tester may not redirect output into {t}")
 
 
 READ_ENV_EXTRA = None
@@ -849,17 +903,108 @@ def check_writes(agent, name, argv, cwd):
         return
     if not is_writer(name, argv):
         return
+    if name == "ln" and agent == "builder":
+        deny("builder does not create links (a link into a protected folder is a way around the guard)")
     paths = [a.split("=", 1)[1] if "=" in a and not a.startswith("/") else a for a in argv[1:] if not a.startswith("-")]
-    if name in ("cp", "ln", "install", "rsync", "ditto") and paths:
+    if name in ("cp", "install", "rsync", "ditto") and paths:
         paths = paths[-1:]  # the others are only read
     for a in paths:
-        key = pathkey(a)
-        if PROTECTED.search(key) and not (agent == "tester" and TEST_PATH.search(key)):
-            deny(f"{agent} may not change guardrail, skill, CI, MCP or evidence files with {name}: {a}")
+        keys = pathkeys(a)
+        if any(PROTECTED.search(k) and not (agent == "tester" and EVIDENCE.search(k)) for k in keys):
+            deny(f"{agent} may not change guardrail, skill, CI, MCP, git or evidence files with {name}: {a}")
         if agent == "tester" and a != "/dev/null":
             absolute = os.path.abspath(os.path.join(cwd, a))
-            if not (TEST_PATH.search(key) or in_scratch(absolute)):
+            if not (any(TEST_PATH.search(k) for k in keys) or in_scratch(absolute)):
                 deny(f"tester may not change product files with {name}: {a}")
+
+
+MENTION = re.compile(r"\.claude/(hooks|agents|skills|settings|evidence)|\.githooks|\.github/|\.mcp\.json|\.git/(config|hooks)|\.(zshrc|bashrc|zprofile)", re.I)
+READONLY_CMDS = {
+    "cat", "ls", "grep", "rg", "head", "tail", "wc", "diff", "jq", "shasum", "sha256sum", "stat", "file", "less", "more", "cmp",
+    "tree", "du", "echo", "printf", "test", "[", "sort", "uniq", "cut", "tr", "nl", "od", "xxd", "strings", "realpath",
+    "basename", "dirname", "sed", "find", "which", "type", "bat", "column", "comm", "md5", "true", "false",
+}
+GIT_MENTION_OK = {"status", "log", "diff", "show", "ls-files", "blame", "grep", "rev-parse", "add", "commit", "check-ignore", "cat-file", "ls-tree"}
+
+
+def check_mentions(agent, name, argv):
+    """A command that is not plainly read-only and names a protected path is refused (covers awk and wget writes)."""
+    if agent not in ("builder", "tester") or name in READONLY_CMDS:
+        return
+    if name == "git" and next((a for a in argv[1:] if not a.startswith("-")), "") in GIT_MENTION_OK:
+        return
+    if (name in SHELLS or name in ("python", "python3")) and all(
+        a.startswith("-") or os.path.normpath(a) in RUN_OK or a.endswith(tuple("/" + r for r in RUN_OK)) for a in argv[1:]
+    ):
+        return
+    for a in argv[1:]:
+        for m in MENTION.finditer(a):
+            if agent == "tester" and m.group(0).lower().endswith("/evidence"):
+                continue
+            deny(f"{name} names a protected path ({m.group(0)}); only plain read-only commands may")
+
+
+DOCKER_DENY_FLAGS = ("--privileged", "--pid=host", "--cap-add", "--device", "--security-opt", "--userns=host", "--ipc=host", "--uts=host", "--net=host", "--network=host")
+
+
+def _mount_specs(rest):
+    out = []
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a in ("-v", "--volume") and i + 1 < len(rest):
+            out.append(("v", rest[i + 1]))
+            i += 2
+            continue
+        if a == "--mount" and i + 1 < len(rest):
+            out.append(("m", rest[i + 1]))
+            i += 2
+            continue
+        if a.startswith("--volume="):
+            out.append(("v", a.split("=", 1)[1]))
+        elif a.startswith("--mount="):
+            out.append(("m", a.split("=", 1)[1]))
+        elif a.startswith("-v") and not a.startswith("--") and len(a) > 2:
+            out.append(("v", a[2:]))
+        i += 1
+    return out
+
+
+def check_docker(argv, cwd):
+    """A writable bind mount must not expose the repository, its guard files, .git, the home folder or key folders."""
+    rest = argv[1:]
+    if any(a == f or a.startswith(f + "=") for a in rest for f in DOCKER_DENY_FLAGS):
+        deny("docker options that give the container host access (--privileged, --pid=host, --cap-add, --device, ...) are not allowed")
+    for kind, spec in _mount_specs(rest):
+        if kind == "v":
+            parts = spec.split(":")
+            src = parts[0]
+            opts = parts[2] if len(parts) > 2 else ""
+            writable = not ({"ro", "readonly"} & set(opts.split(",")))
+        else:
+            kv, flags = {}, set()
+            for item in spec.split(","):
+                if "=" in item:
+                    k, v = item.split("=", 1)
+                    kv[k.strip()] = v.strip()
+                else:
+                    flags.add(item.strip())
+            if kv.get("type", "volume") != "bind":
+                continue
+            src = kv.get("source") or kv.get("src") or ""
+            writable = not (flags & {"readonly", "ro"} or kv.get("readonly") in ("true", "1") or kv.get("ro") in ("true", "1"))
+        if not writable or not src:
+            continue
+        src = src.replace("${PWD}", cwd).replace("$PWD", cwd)
+        if not re.match(r"^[/.~$]", src) and "\0" not in src:
+            continue  # a named volume
+        if "\0" in src or "$" in src.replace("${HOME}", "").replace("$HOME", ""):
+            deny("a writable bind mount whose source cannot be resolved is not allowed; mount read-only (:ro) or name a plain path")
+        real = os.path.realpath(os.path.join(cwd, expand_home(src)))
+        roots = [HOME, GUARD_ROOT, repo_root_of(os.path.realpath(cwd))]
+        exposed = real == "/" or any(r and (real == r or r.startswith(real.rstrip("/") + "/")) for r in roots)
+        if exposed or PROTECTED.search(pathkey(real)) or SECRET_PATH.search(pathkey(real)):
+            deny("a writable bind mount that exposes the repository, its guard files, .git or the home folder is not allowed; use :ro")
 
 
 def unwrap(words):
@@ -896,7 +1041,7 @@ def unwrap(words):
                     if ws:
                         ws.pop(0)
             changed = True
-        elif name in ("command", "builtin", "exec", "nohup", "stdbuf", "setsid", "time", "nice", "ionice", "timeout", "caffeinate", "busybox", "toybox", "watch", "unbuffer", "chronic", "coproc"):
+        elif name in ("command", "builtin", "exec", "nohup", "stdbuf", "setsid", "time", "nice", "ionice", "timeout", "caffeinate", "busybox", "toybox", "watch", "unbuffer", "chronic", "coproc", "xcrun"):
             ws.pop(0)
             if name == "command" and ws and ws[0].text in ("-v", "-V"):
                 return None
@@ -984,23 +1129,22 @@ def shipper_whitelist(argv):
 # --------------------------------------------------------------------------------------
 def check_file(agent, path):
     p = path.replace("\\", "/")
-    k = pathkey(p)
-    if ENV_FILE.search(p):
+    keys = pathkeys(p)
+    if any(ENV_FILE.search(c) for c in brace_expand(p)) or any(ENV_FILE.search(k.rstrip("/")) for k in keys):
         deny("editing .env files is not allowed; the owner fills credentials")
     if agent is None:
         return
     if agent == "shipper":
         deny("shipper never edits files")
+    if any(PROTECTED.search(k) and not (agent == "tester" and EVIDENCE.search(k)) for k in keys):
+        deny(f"{agent} may not edit guardrail, skill, CI, MCP config, git internals or evidence files: {path} (protected folders win over test-folder names)")
     if agent == "tester":
-        if not TEST_PATH.search(k):
+        if not any(TEST_PATH.search(k) for k in keys):
             deny(f"tester may only edit test files, evals, verified/ models or evidence, not {path}")
         return
     if agent == "builder":
-        if PROTECTED.search(k):
-            deny(f"builder may not edit guardrail, CI, MCP config or evidence files: {path}")
         return
     deny(f"unknown agent {agent}")
-
 
 MCP_READ = re.compile(r"(^|[_-])(get|list|search|read|query|fetch|describe|find|view|check|resolve|docs|snapshot|screenshot|status|info|show|inspect|logs|count|diff|compare)([_-]|$)", re.I)
 MCP_WRITE = re.compile(
@@ -1044,7 +1188,18 @@ def check_read(agent, tool, inp):
             deny(f"{tool} may not read credential or key folders such as .ssh, .aws, .config/gh")
 
 
+KNOWN_SAFE_TOOLS = {
+    "Agent", "Task", "TodoWrite", "WebFetch", "WebSearch", "ToolSearch", "SendMessage", "Skill", "AskUserQuestion", "ScheduleWakeup",
+    "EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "Monitor", "TaskStop", "TaskOutput", "TaskCreate", "TaskGet",
+    "TaskList", "TaskUpdate", "ListAgents", "CronCreate", "CronDelete", "CronList", "PushNotification", "EndConversation",
+    "SubagentHandback", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool", "McpTaskCheck", "RemoteTrigger",
+    "SavePlugin", "SendToProject", "SendToProjectContext", "ReportFindings",
+}
+PATH_KEYS = ("file_path", "notebook_path", "path", "filepath", "filename", "file", "paths", "destination", "target", "edits")
+
+
 def main():
+    global CWD
     try:
         data = json.load(sys.stdin)
     except Exception:
@@ -1055,15 +1210,26 @@ def main():
     tool = data.get("tool_name", "")
     inp = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
+    CWD = cwd
     try:
         if tool == "Bash":
             analyze_string(agent, inp.get("command", ""), cwd, 0)
-        elif tool in ("Edit", "Write", "NotebookEdit"):
+        elif tool in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
             check_file(agent, inp.get("file_path") or inp.get("notebook_path") or "")
         elif tool in ("Read", "Grep", "Glob"):
             check_read(agent, tool, inp)
         elif tool.startswith("mcp__"):
             check_mcp(agent, tool)
+        elif tool in KNOWN_SAFE_TOOLS:
+            pass
+        elif any(k in inp for k in PATH_KEYS):
+            # a tool this guard does not know that carries file paths: it may write, so agents may not use it
+            if agent:
+                deny(f"unknown tool {tool} that carries file paths is not allowed for agents (unknown write tools are blocked)")
+            for k in PATH_KEYS:
+                v = inp.get(k)
+                if isinstance(v, str) and v:
+                    check_file(None, v)
     except Unsure as e:
         deny(f"could not safely understand this command ({e}). Rewrite it more simply.")
     except SystemExit:
@@ -1071,6 +1237,5 @@ def main():
     except Exception as e:
         deny(f"guard error ({type(e).__name__}: {e}); blocked because it is unsure")
     sys.exit(0)
-
 
 main()

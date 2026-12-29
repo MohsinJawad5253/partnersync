@@ -141,10 +141,10 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-14 Guard hardening and MCP coverage
 
-- Status: blocked (three tester FAILs: 251d9c3, 436f150, ab65143; the owner decides, see below)
+- Status: testing (three tester FAILs on 251d9c3, 436f150, ab65143; on 2026-12-30 the owner approved one final round and rewrote the acceptance criteria, ADR 0023; one retest on the final HEAD)
 - Third FAIL (ab65143), 13 gaps, everything else green: MultiEdit tool name not handled (F1); symlinks not resolved (F2); `git log/show/diff --output=` writes files (F3); `docker run` with a writable bind mount (F4); macOS `security` keychain commands (F5); a glob in a directory name (F6); `wget -O` and awk redirects into protected paths (F7); the tester's test-path rule overlaps protected folders, for example `.claude/skills/tests/` (F8); `git am`, `git worktree add` into `.claude` (F9); `csh -c`, `xcrun`, `vim -c` (F10); `docker exec` and `docker inspect` print container environments (F11); `xargs -n1 git <<< push` (F12); `expo publish`, `git bundle` (F13). Each round fixed the findings of the round before and the new ones were less severe.
 - Description: shell-aware guard (quotes, `bash -c`, `eval`, heredocs, here-strings, `git -C/-c`, prefixes, chaining, substitution, variables; unsure means block), MCP tool rules, `docs/guardrails.md` stating it is a guardrail and protected main plus CI is the control, CLAUDE.md no-guesswork rule.
-- Acceptance: `bash .claude/hooks/test-blocks.sh` blocks every listed bypass for builder, tester, shipper and the main session, passes harmless text, blocks MCP writes and unknown MCP tools.
+- Acceptance (ADR 0023): the cases listed in `docs/guardrails.md` and `test-blocks.sh` are blocked and harmless text passes; the known limits are documented with impact and the real control that covers each; the guard is not a security boundary. Newly found gaps are documented and do not fail P0-14 unless they allow a push to `main`, expose secrets, or silently edit the guard or test evidence during normal work (then stop and tell the owner).
 - Depends on: P0-06, P0-07
 - Evidence: first tester run on 251d9c3 returned FAIL (undocumented bypasses, path-normalisation bug, Read/Grep/Glob and MCP not hooked, `.env` globs). Fixed in the main session (builders cannot edit hooks by design). Second tester run (436f150) also FAILED (case-insensitive paths, stdin and function forms, wrapper options, `.env` readers, identity changes, writes inside the repository's hidden git folder). Round 3 fixes: 697 cases pass; the pre-push hook now checks commit identities. Remaining long-tail bypass classes are documented in `docs/guardrails.md` for the owner to accept. Needs a third tester run.
 - ADR: 0013, 0022
@@ -179,7 +179,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-17 Independent tester run
 
-- Status: blocked (FAIL on 251d9c3, 436f150 and ab65143, all for P0-14 only; every other in-scope task PASSED on ab65143. Waiting for the owner.)
+- Status: building (FAIL on 251d9c3, 436f150 and ab65143, all for P0-14 only; every other in-scope task PASSED on ab65143. Final retest on the exact HEAD, no commits after it before the push.)
 - Description: the tester agent verifies the exact final commit in a clean worktree. Confirm the builder, tester and shipper load and each one's restrictions hold.
 - Acceptance: tester PASS evidence for HEAD; each agent's restriction demonstrated.
 - Depends on: P0-01 to P0-16 (except P0-09 and the hosted part of P0-12, which wait for the owner)
@@ -188,13 +188,17 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 ### P0-18 First push, CI and branch protection
 
 - Status: todo (waits for the owner)
-- Description: owner creates the public repo and pushes the initial `main` commit; the shipper pushes the feature branch and opens a PR; CI runs; the owner sets protection.
+- Description: owner creates the public repo and pushes the initial `main` commit; the owner creates a fine-grained token limited to this repository (steps in `docs/first-push.md`); the shipper pushes the feature branch and opens a PR; CI runs; the owner sets protection (PR required, CI required, no force push, no deletion, applies to administrators, no required approvals).
 - Acceptance: CI green on GitHub and a direct push to `main` is rejected.
 - Depends on: P0-17
 - Evidence: pending.
 - ADR: 0017
 
 ## Open notes
+
+- After the Supabase proof (P0-12) the owner removes `SUPABASE_ADMIN_DATABASE_URL` from `.env`. No production or admin credentials go into the environment the agents run in.
+- Phase 7 starts by re-checking Expo Go on a real iPhone against Expo's own docs (they say a paid Apple Developer subscription is needed), which takes priority over the article the owner cited.
+- No MCP server is installed. Each is proposed when its phase needs it (ADR 0022).
 
 - History was rewritten once (before any push) so every author and committer is the owner's GitHub noreply address. Old SHAs no longer exist; task.md hashes were remapped. No tester evidence existed, so none was discarded. A backup of the old history is outside the repo.
 
