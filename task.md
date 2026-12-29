@@ -91,7 +91,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-09 Skills search
 
-- Status: blocked (waiting for the owner to approve a shortlist; nothing is installed)
+- Status: testing (owner approved three skills on 2026-12-29; installed in P0-16)
 - Description: find skills for Next.js, Express, Expo, PostgreSQL, testing, security, accessibility, UI design.
 - Acceptance: each candidate has source, installs, purpose and reason; SKILL.md and scripts were read; official publishers preferred; nothing installed without approval and never with `-y`.
 - Depends on: none
@@ -137,6 +137,50 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Depends on: P0-02
 - Evidence: gitleaks (git mode, 12 commits) found no leaks. Pattern search for real names, personal names, local paths and email addresses found none in files or history diffs, except the author identity in commit metadata: every commit carries the owner's personal email address. Decision needed (see report).
 - Commit: n/a (no code)
+- ADR: 0017
+
+### P0-14 Guard hardening and MCP coverage
+
+- Status: testing
+- Description: shell-aware guard (quotes, `bash -c`, `eval`, heredocs, here-strings, `git -C/-c`, prefixes, chaining, substitution, variables; unsure means block), MCP tool rules, `docs/guardrails.md` stating it is a guardrail and protected main plus CI is the control, CLAUDE.md no-guesswork rule.
+- Acceptance: `bash .claude/hooks/test-blocks.sh` blocks every listed bypass for builder, tester, shipper and the main session, passes harmless text, blocks MCP writes and unknown MCP tools.
+- Depends on: P0-06, P0-07
+- Evidence: 275 cases pass locally (main session). Not yet checked by the tester agent.
+- ADR: 0013, 0022
+
+### P0-15 Commit identity and publication re-scan
+
+- Status: testing
+- Description: history rewritten to the owner's GitHub noreply address (author and committer), repo git config set, local username scrubbed from history, backup kept outside the repo, scan repeated.
+- Acceptance: the old personal address and local username appear in no commit, file or ref; gitleaks clean; no real names; context file in no object.
+- Depends on: P0-13
+- Evidence: scans clean on 2026-12-29 (main session). Commit names still show the display name `MOHSIN-JAWADWALA`; the owner has not asked to change it.
+- ADR: 0017
+
+### P0-16 MCP assessment and approved skills
+
+- Status: testing
+- Description: assessment of five MCP servers from official sources (nothing installed), three approved skills installed from reviewed, pinned local copies with a hash manifest, ADR index table.
+- Acceptance: ADR 0022 and 0016 record sources, permissions, cost and pins; `.claude/skills/MANIFEST.sha256` matches the files; agents cannot edit skills.
+- Depends on: P0-09, P0-14
+- Evidence: manifest written; guard tests cover skill and `.mcp.json` edits.
+- ADR: 0016, 0022
+
+### P0-17 Independent tester run
+
+- Status: todo
+- Description: the tester agent verifies the exact final commit in a clean worktree. Confirm the builder, tester and shipper load and each one's restrictions hold.
+- Acceptance: tester PASS evidence for HEAD; each agent's restriction demonstrated.
+- Depends on: P0-01 to P0-16 (except P0-09 and the hosted part of P0-12, which wait for the owner)
+- Evidence: pending.
+
+### P0-18 First push, CI and branch protection
+
+- Status: todo (waits for the owner)
+- Description: owner creates the public repo and pushes the initial `main` commit; the shipper pushes the feature branch and opens a PR; CI runs; the owner sets protection.
+- Acceptance: CI green on GitHub and a direct push to `main` is rejected.
+- Depends on: P0-17
+- Evidence: pending.
 - ADR: 0017
 
 ## Open notes
