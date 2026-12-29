@@ -478,7 +478,9 @@ def check_git(agent, argv, words, cwd, ctx):
         deny("agents do not rewrite main")
     if sub == "config":
         joined = " ".join(rest).lower()
-        reading = any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in rest)
+        changing_flag = any(a in ("--unset", "--unset-all", "--replace-all", "--add", "--edit", "-e", "--rename-section", "--remove-section") for a in rest)
+        positional = [a for a in rest if not a.startswith("-")]
+        reading = not changing_flag and (any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in rest) or len(positional) == 1)
         if not reading and re.search(r"hookspath|^alias\.|\balias\.", joined):
             deny("changing git hooks path or aliases is not allowed")
     if sub == "remote" and agent and rest and rest[0] in ("add", "set-url", "remove", "rm", "rename"):

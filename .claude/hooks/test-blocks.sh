@@ -93,6 +93,10 @@ for who in builder tester shipper ""; do
   run "$who" Bash "$(bash_in 'bash -c "unterminated')" block "$n: unparseable command (unsure means block)"
   run "$who" Bash "$(bash_in 'bash -c "bash -c \"bash -c \\\"bash -c \\\\\\\"git push -f\\\\\\\"\\\"\\\"\""')" block "$n: deeply nested shells"
 done
+run builder Bash "$(bash_in 'git config --unset core.hooksPath')" block "unsetting hooksPath"
+run builder Bash "$(bash_in 'git config alias.p "push origin main"')" block "defining a push alias"
+run builder Bash "$(bash_in 'git config core.hooksPath')" allow "reading hooksPath"
+run builder Bash "$(bash_in 'git --version')" allow "git --version"
 # A pushing alias could hide a push: unknown git subcommands are blocked when the parser cannot tell
 run builder Bash "$(bash_in 'git pushit origin main')" block "unknown git subcommand (possible alias)"
 # Harmless text must still pass
