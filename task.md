@@ -16,7 +16,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: `pnpm check` (lint, format, typecheck, test, build) passes from a clean install. Node and package versions are pinned.
 - Depends on: none
 - Evidence: first clean-worktree check FAILED lint (`process is not defined` in tools/*.mjs, introduced by P0-04 and P0-12 scripts). Fixed in a follow-up commit (ESLint Node globals). After the fix `pnpm check` passes in a clean worktree: lint, format, typecheck, 3 tests, build. Local Node 24.24.0 and pnpm 12.31.0 under `.tools/` (gitignored). Checked by the main session only. The tester agent could not be used (see Open notes).
-- Commit: cf3c975
+- Commit: 60bd102
 - ADR: 0002
 
 ### P0-02 CLAUDE.md, task.md, plan, domain notes, ADR template
@@ -26,7 +26,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: files exist; task fields match the brief; CLAUDE.md is short; no real organisation names in any tracked file.
 - Depends on: none
 - Evidence: name and secret scan of all files and history found none (see P0-13).
-- Commit: 7c85a53
+- Commit: a8ad8ab
 - ADR: 0001
 
 ### P0-03 Version matrix
@@ -36,7 +36,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: ADR 0002 lists pins and the compatibility facts behind them.
 - Depends on: none
 - Evidence: registry reads 2026-12-29. Found TypeScript 7.1.2 exists but typescript-eslint 8.79.0 supports `<6.1.0`, so TypeScript 6.0.3 is pinned. vitest 5 and pg-boss 12 need Node 22.12 or newer.
-- Commit: d74942d (ADR 0002 is part of the ADR commit)
+- Commit: 55aa567 (ADR 0002 is part of the ADR commit)
 - ADR: 0002
 
 ### P0-04 Docker Compose twin
@@ -46,7 +46,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: containers healthy; `node tools/check-local.mjs` passes; the app role cannot bypass RLS (P0-12 local run).
 - Depends on: none
 - Evidence: containers healthy; check-local printed PASS for postgres (PostgreSQL 17.12, pgvector present), s3 and mailpit.
-- Commit: 4c9fb6d
+- Commit: 1f5bec1
 - ADR: 0007, 0021
 
 ### P0-05 CI workflow
@@ -56,7 +56,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: workflow is valid and runs the same commands as `pnpm check`. Protection rules are set by the owner after the first push.
 - Depends on: P0-01, P0-04
 - Evidence: not yet run on GitHub (nothing is pushed). Locally: `pnpm audit` found no known vulnerabilities, gitleaks over the whole history found no leaks, YAML parse not run because no YAML tool is installed. First real run happens on the owner's first push.
-- Commit: 47f768f
+- Commit: 2a88169
 - ADR: 0017
 
 ### P0-06 Agents
@@ -66,7 +66,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: three files with name, description, tool allowlist; behaviours match ADR 0013.
 - Depends on: none
 - Evidence: files written. The hook payload carries `agent_type` for subagents (Claude Code docs, read 2026-12-29), which the guard uses.
-- Commit: 66376db
+- Commit: 41f7559
 - ADR: 0013
 
 ### P0-07 Guard hooks and pre-push check
@@ -76,7 +76,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: `bash .claude/hooks/test-blocks.sh` passes: pushes by non-shippers, force pushes, pushes to main, deletes, merges, deploys, hook bypass, editing guardrail files, tester editing product code, builder forging evidence, pre-push without matching PASS.
 - Depends on: P0-06
 - Evidence: 46 of 46 checks pass in the main session. The guard also blocked a real command in this session that contained a forbidden flag inside a heredoc, which showed the hook is live. A side effect was fixed (words inside quotes and heredocs no longer trigger rules).
-- Commit: f002f69
+- Commit: f35b3ae
 - ADR: 0013
 
 ### P0-08 Threat model
@@ -86,7 +86,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: each threat maps to a mitigation and a test or task.
 - Depends on: none
 - Evidence: `docs/threat-model.md`.
-- Commit: 9d5665b
+- Commit: 50107e4
 - ADR: 0009, 0015, 0019
 
 ### P0-09 Skills search
@@ -96,7 +96,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: each candidate has source, installs, purpose and reason; SKILL.md and scripts were read; official publishers preferred; nothing installed without approval and never with `-y`.
 - Depends on: none
 - Evidence: results and the read-through are in ADR 0016. Three recommended: Supabase Postgres best practices, Vercel web design guidelines, Anthropic frontend design.
-- Commit: d7f5d4d
+- Commit: 23411ed
 - ADR: 0016
 
 ### P0-10 Initial ADRs
@@ -106,7 +106,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: each has status, context, options, decision, consequences.
 - Depends on: P0-03
 - Evidence: 20 files in `decisions/`. Drizzle and Better Auth findings are from their official docs read on 2026-12-29.
-- Commit: d74942d
+- Commit: 55aa567
 - ADR: all
 
 ### P0-11 free-tier-limits.md
@@ -116,7 +116,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: each limit has a source and read date.
 - Depends on: none
 - Evidence: `docs/free-tier-limits.md`.
-- Commit: d67c9c1
+- Commit: 78192e7
 - ADR: 0007, 0020
 
 ### P0-12 Supabase RLS proof
@@ -126,7 +126,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Acceptance: `node tools/rls-proof/run.mjs supabase` passes in session and transaction pooler modes.
 - Depends on: P0-04
 - Evidence: local run against Docker Postgres passed 13 of 13 checks (role flags, own-org visibility, zero rows with no setting or an empty string on a reused single connection, no leak outside the transaction, WITH CHECK, cannot disable RLS, cannot become postgres). Hosted run not done: no account yet.
-- Commit: 723d2e2
+- Commit: 9ee08f4
 - ADR: 0007, 0009
 
 ### P0-13 Publication gate (public repository)
@@ -140,6 +140,8 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - ADR: 0017
 
 ## Open notes
+
+- History was rewritten once (before any push) so every author and committer is the owner's GitHub noreply address. Old SHAs no longer exist; task.md hashes were remapped. No tester evidence existed, so none was discarded. A backup of the old history is outside the repo.
 
 - The tester, builder and shipper agent files are not loaded in this session ("Agent type 'tester' not found"), although the docs say new agent files load without a restart. So no task here has an independent tester PASS and none is marked `verified`. Statuses stay `testing`. The first real tester run happens after Claude Code is restarted in this folder, on the final Phase 0 commit.
 
