@@ -1,0 +1,21 @@
+# local toolchain and OS
+.tools/
+.DS_Store
+node_modules/
+.turbo/
+dist/
+coverage/
+*.tsbuildinfo
+# secrets and private data (never commit real MOUs or credentials)
+.env
+.env.*
+!.env.example
+private-data/
+*.pem
+# agent evidence (kept local, keyed by commit SHA)
+.claude/evidence/
+.claude/settings.local.json
+
+# private context kept outside the repo (names real organisations)
+docs/PROJECT_CONTEXT.md
+**/PROJECT_CONTEXT*
