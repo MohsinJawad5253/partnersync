@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """PreToolUse guard for PartnerSync (ADR 0013).
 
-Reads the hook JSON on stdin. Subagents are identified by `agent_type` (builder, tester, shipper).
-A missing agent_type means the main session. Exit 2 = block (stderr is shown to the model).
-Local hooks can be bypassed, so CI and protected main are the real backstop.
+THIS IS A GUARDRAIL, NOT A SECURITY BOUNDARY. It catches mistakes and obvious attempts by the agents.
+It cannot analyse code inside scripts or interpreters (python, node, make, pnpm scripts) and a determined
+actor can edit or remove it. The real controls are protected `main` on GitHub plus required CI checks,
+and the owner doing every merge. See docs/guardrails.md.
+
+Reads the hook JSON on stdin. Subagents are identified by `agent_type` (builder, tester, shipper); a missing
+agent_type means the main session. Exit 2 blocks the call and shows stderr to the model.
+
+Bash commands are tokenised with a small shell-aware parser (quotes, escapes, heredocs, command
+substitution, operators). Anything the parser cannot understand is blocked ("when unsure, block").
+Words inside quoted data, such as a commit message, are data and do not trigger rules.
 """
 import json
 import os
@@ -14,8 +22,16 @@ import sys
 TEST_PATH = re.compile(
     r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/tests?/)|(/__tests__/)|(/e2e/)|(/evals?/)|(/verified/)|(/\.claude/evidence/)|(/test-reports/)"
 )
-PROTECTED = re.compile(r"(/\.claude/(settings[^/]*\.json|hooks/|agents/))|(/\.githooks/)|(/\.github/)|(/\.claude/evidence/)")
-SECRETISH = re.compile(r"(^|/)\.env(\.[^/]*)?$")
+PROTECTED = re.compile(
+    r"(/\.claude/(settings[^/]*\.json|hooks/|agents/))|(/\.githooks/)|(/\.github/)|(/\.claude/evidence/)|(/\.mcp\.json$)"
+)
+ENV_FILE = re.compile(r"(^|/)\.env(\.(?!example$)[^/]*)?$")
+
+MAIN_NAME = re.compile(r"(^|/)(main|master)$")
+
+
+class Unsure(Exception):
+    pass
 
 
 def deny(msg):
@@ -30,39 +46,326 @@ def git(*args, cwd=None):
         return ""
 
 
-def check_file(agent, path):
-    p = path.replace("\\", "/")
-    if SECRETISH.search(p) and not p.endswith(".env.example"):
-        deny("editing .env files is not allowed; the owner fills credentials")
-    if agent is None:
-        return
-    if agent == "shipper":
-        deny("shipper never edits files")
-    if agent == "tester":
-        if not TEST_PATH.search(p):
-            deny(f"tester may only edit test files, evals, verified/ models or evidence, not {path}")
-        return
-    if agent == "builder":
-        if PROTECTED.search(p):
-            deny(f"builder may not edit guardrail, CI or evidence files: {path}")
-        return
-    deny(f"unknown agent {agent}")
+# --------------------------------------------------------------------------------------
+# Shell tokenizer
+# --------------------------------------------------------------------------------------
+class Word:
+    __slots__ = ("text", "expand", "subst")
+
+    def __init__(self):
+        self.text = ""
+        self.expand = False  # contains $VAR, ${...} or $((...)) that we cannot resolve
+        self.subst = False  # contains a command substitution (analysed separately)
 
 
-FORCE = re.compile(r"(^|\s)(--force\b|--force-with-lease\b|-f\b|--delete\b|-d\b|--mirror\b)|\s\+\S")
-MAIN_REF = re.compile(r"(^|[\s:/+])(main|master)(\s|$)|refs/heads/(main|master)")
-DEPLOY = re.compile(
-    r"\b(vercel\s+(deploy|--prod|promote|rollback)|flyctl\s+deploy|fly\s+deploy|render\s+deploy|supabase\s+(db\s+push|projects\s+create|link)|"
-    r"eas\s+(build|submit|update)(?!.*--local)|docker\s+push|npm\s+publish|pnpm\s+publish|gh\s+release|terraform\s+apply|aws\s+|gcloud\s+)\b"
-)
-CHAIN = re.compile(r"[;&|`<>]|\$\(|\n")
-SHIPPER_ALLOWED = [
-    r"^git (status|log|rev-parse|diff|show|remote -v|branch --show-current|branch -vv)\b",
-    r"^git push( -u)? origin [A-Za-z0-9._/-]+$",
-    r"^gh pr (create|view|status)\b",
-    r"^(ls|cat) [^;&|`$<>]*$",
-    r"^jq \S+ \.claude/evidence/[0-9a-f]{7,40}\.json$",
-]
+OPS = ["&&", "||", ";;", "|&", ">>", ">&", "<&", "&>", ">|", "<<<", "<<-", "<<", ";", "|", "&", "(", ")", "<", ">"]
+REDIRECTS = {">", ">>", ">&", "&>", ">|", "<", "<&", "<<<"}
+SEPARATORS = {";", "&&", "||", "|", "|&", "&", ";;", "\n", "(", ")"}
+
+
+def _match_paren(s, i):
+    """s[i] is just after '$('. Return index after the matching ')'."""
+    depth, n = 1, len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise Unsure("unterminated quote in substitution")
+            i = j + 1
+            continue
+        if c == '"':
+            i += 1
+            while i < n and s[i] != '"':
+                i += 2 if s[i] == "\\" else 1
+            i += 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise Unsure("unterminated command substitution")
+
+
+def tokenize(s):
+    """Return (tokens, substs, heredocs). tokens: ('w', Word) | ('op', str) | ('hd', index)."""
+    toks, substs, heredocs = [], [], []
+    pending = []
+    i, n = 0, len(s)
+    cur = None
+
+    def flush():
+        nonlocal cur
+        if cur is not None:
+            toks.append(("w", cur))
+            cur = None
+
+    def ensure():
+        nonlocal cur
+        if cur is None:
+            cur = Word()
+        return cur
+
+    while i < n:
+        c = s[i]
+        if c in " \t":
+            flush()
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n and s[i + 1] == "\n":
+            i += 2
+            continue
+        if c == "#" and cur is None:
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "\n":
+            flush()
+            toks.append(("op", "\n"))
+            i += 1
+            for hd in pending:
+                delim, strip, idx = hd
+                lines = []
+                while True:
+                    if i >= n:
+                        raise Unsure("unterminated heredoc")
+                    j = s.find("\n", i)
+                    line = s[i:] if j < 0 else s[i:j]
+                    i = n if j < 0 else j + 1
+                    check = line.lstrip("\t") if strip else line
+                    if check == delim:
+                        break
+                    lines.append(line)
+                heredocs[idx]["body"] = "\n".join(lines)
+            pending = []
+            continue
+        if c == "\\":
+            w = ensure()
+            if i + 1 < n:
+                w.text += s[i + 1]
+            i += 2
+            continue
+        if c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise Unsure("unterminated single quote")
+            ensure().text += s[i + 1 : j]
+            i = j + 1
+            continue
+        if c == '"':
+            w = ensure()
+            i += 1
+            while True:
+                if i >= n:
+                    raise Unsure("unterminated double quote")
+                d = s[i]
+                if d == '"':
+                    i += 1
+                    break
+                if d == "\\" and i + 1 < n:
+                    nxt = s[i + 1]
+                    w.text += nxt if nxt in '"\\$`\n' else "\\" + nxt
+                    i += 2
+                    continue
+                if d == "$" and s.startswith("$(", i) and not s.startswith("$((", i):
+                    j = _match_paren(s, i + 2)
+                    substs.append(s[i + 2 : j - 1])
+                    w.subst = True
+                    w.text += "\0"
+                    i = j
+                    continue
+                if d == "`":
+                    j = s.find("`", i + 1)
+                    if j < 0:
+                        raise Unsure("unterminated backtick")
+                    substs.append(s[i + 1 : j])
+                    w.subst = True
+                    w.text += "\0"
+                    i = j + 1
+                    continue
+                if d == "$" and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] in "_{(@*#?!$0123456789"):
+                    w.expand = True
+                w.text += d
+                i += 1
+            continue
+        if c == "$" and s.startswith("$((", i):
+            w = ensure()
+            w.expand = True
+            j = _match_paren(s, i + 2)
+            w.text += s[i:j]
+            i = j
+            continue
+        if c == "$" and s.startswith("$(", i):
+            w = ensure()
+            j = _match_paren(s, i + 2)
+            substs.append(s[i + 2 : j - 1])
+            w.subst = True
+            w.text += "\0"
+            i = j
+            continue
+        if s.startswith("<(", i) or s.startswith(">(", i):
+            j = _match_paren(s, i + 2)
+            substs.append(s[i + 2 : j - 1])
+            ensure().subst = True
+            i = j
+            continue
+        if c == "`":
+            j = s.find("`", i + 1)
+            if j < 0:
+                raise Unsure("unterminated backtick")
+            substs.append(s[i + 1 : j])
+            w = ensure()
+            w.subst = True
+            w.text += "\0"
+            i = j + 1
+            continue
+        if c == "$" and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] in "_{@*#?!$0123456789"):
+            ensure().expand = True
+            ensure().text += c
+            i += 1
+            continue
+        op = next((o for o in OPS if s.startswith(o, i)), None)
+        if op is not None:
+            # a bare number right before a redirect is a file descriptor
+            if cur is not None and cur.text.isdigit() and op in REDIRECTS | {"<<", "<<-"}:
+                cur = None
+            flush()
+            i += len(op)
+            if op in ("<<", "<<-"):
+                while i < n and s[i] in " \t":
+                    i += 1
+                dw = Word()
+                quoted = False
+                while i < n and s[i] not in " \t\n;|&<>()":
+                    if s[i] in "'\"":
+                        q = s[i]
+                        j = s.find(q, i + 1)
+                        if j < 0:
+                            raise Unsure("bad heredoc delimiter")
+                        dw.text += s[i + 1 : j]
+                        quoted = True
+                        i = j + 1
+                    elif s[i] == "\\":
+                        dw.text += s[i + 1 : i + 2]
+                        quoted = True
+                        i += 2
+                    else:
+                        dw.text += s[i]
+                        i += 1
+                if not dw.text:
+                    raise Unsure("heredoc without delimiter")
+                heredocs.append({"delim": dw.text, "quoted": quoted, "body": None})
+                pending.append((dw.text, op == "<<-", len(heredocs) - 1))
+                toks.append(("op", "<<"))
+                toks.append(("hd", len(heredocs) - 1))
+                continue
+            toks.append(("op", op))
+            continue
+        w = ensure()
+        w.text += c
+        i += 1
+    flush()
+    if pending:
+        raise Unsure("heredoc body missing")
+    for h in heredocs:
+        if h["body"] is None:
+            raise Unsure("heredoc body missing")
+    return toks, substs, heredocs
+
+
+class Segment:
+    def __init__(self):
+        self.words = []
+        self.redirs = []  # (op, Word|None)
+        self.hds = []
+        self.herestrings = []
+        self.piped_in = False
+
+
+def segments(toks):
+    segs, cur, after_pipe = [], Segment(), False
+    it = iter(range(len(toks)))
+    i = 0
+    while i < len(toks):
+        kind, val = toks[i]
+        if kind == "op" and val in SEPARATORS:
+            if cur.words or cur.redirs or cur.hds or cur.herestrings:
+                segs.append(cur)
+            after_pipe = val in ("|", "|&")
+            cur = Segment()
+            cur.piped_in = after_pipe
+            i += 1
+            continue
+        if kind == "op" and val in REDIRECTS:
+            target = None
+            if i + 1 < len(toks) and toks[i + 1][0] == "w":
+                target = toks[i + 1][1]
+                i += 1
+            if val == "<<<":
+                cur.herestrings.append(target)
+            else:
+                cur.redirs.append((val, target))
+            i += 1
+            continue
+        if kind == "op" and val == "<<":
+            if i + 1 < len(toks) and toks[i + 1][0] == "hd":
+                cur.hds.append(toks[i + 1][1])
+                i += 1
+            i += 1
+            continue
+        if kind == "w":
+            cur.words.append(val)
+        i += 1
+    if cur.words or cur.redirs or cur.hds or cur.herestrings:
+        segs.append(cur)
+    return segs
+
+
+# --------------------------------------------------------------------------------------
+# Rules
+# --------------------------------------------------------------------------------------
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
+INTERPRETERS = {"python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "osascript", "pwsh", "lua", "tsx", "ts-node"}
+DATA_READERS = {"cat", "tee", "git", "jq", "sed", "awk", "tr", "wc", "sort", "head", "tail", "grep", "rg", "base64", "cut", "uniq", "less", "more", "sponge", "xargs", "diff", "gh"}
+KEEP_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "coproc"}
+SKIP_WORDS = {"fi", "done", "}", "for", "case", "esac", "select", "in", "function"}
+KNOWN_GIT = {
+    "add", "am", "apply", "archive", "bisect", "blame", "branch", "cat-file", "check-ignore", "checkout", "cherry-pick",
+    "clean", "clone", "commit", "config", "count-objects", "describe", "diff", "diff-tree", "fetch", "filter-branch",
+    "for-each-ref", "format-patch", "gc", "grep", "hash-object", "init", "log", "ls-files", "ls-remote", "ls-tree",
+    "merge", "merge-base", "mv", "notes", "pull", "push", "rebase", "reflog", "remote", "reset", "restore", "rev-list",
+    "rev-parse", "revert", "rm", "shortlog", "show", "show-ref", "stash", "status", "submodule", "switch", "symbolic-ref",
+    "tag", "update-ref", "version", "worktree", "var",
+}
+DEPLOY_TOOLS = {
+    "vercel", "flyctl", "fly", "render", "netlify", "wrangler", "firebase", "heroku", "terraform", "pulumi", "kubectl",
+    "helm", "aws", "gcloud", "az", "doctl", "railway", "ssh", "scp", "rsync",
+}
+READ_ENV_CMDS = {"cat", "less", "more", "head", "tail", "grep", "rg", "sed", "awk", "xxd", "strings", "base64", "cp", "mv", "od", "bat", "source", ".", "nl", "tac", "cut"}
+GH_READ = {("pr", "view"), ("pr", "status"), ("pr", "list"), ("pr", "checks"), ("pr", "diff"), ("run", "view"), ("run", "list"), ("auth", "status")}
+SHIPPER_GIT_READ = {"status", "log", "rev-parse", "diff", "show"}
+
+
+def clean_cmd_name(t):
+    return os.path.basename(t)
+
+
+def scan_code(code, agent):
+    """Interpreter source is not analysed. Block it if it obviously touches forbidden operations."""
+    if re.search(r"\bgit\b[^\n]{0,60}\b(push|merge|pull)\b", code) or re.search(r"--no-verify|hooksPath|--force\b", code):
+        deny("interpreter code mentions pushing, merging or skipping hooks")
+    if re.search(r"\bgh\b[^\n]{0,30}\b(pr\s+(create|merge)|api|repo|release|secret|workflow)\b", code):
+        deny("interpreter code mentions a GitHub write action")
+    if re.search(r"\b(vercel|flyctl|supabase|terraform|kubectl)\b", code):
+        deny("interpreter code mentions a deploy or cloud tool")
+    if agent and re.search(r"\.claude/(hooks|agents|settings|evidence)|\.githooks|\.github/", code):
+        deny("interpreter code touches guardrail files")
 
 
 def head_sha(cwd):
@@ -82,87 +385,401 @@ def evidence_ok(cwd):
     return True, ""
 
 
-def sanitize(cmd):
-    """Drop heredoc bodies and quoted strings so words inside messages or file contents do not trigger
-    the lexical rules. Push rules use the raw command, so quoting cannot hide a push target."""
-    out = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\s*\1\b", " ", cmd, flags=re.S)
-    out = re.sub(r"'[^']*'|\"[^\"]*\"", "''", out)
-    return out
+def short_flags(args):
+    """Letters of clustered short options such as -am or -nm, up to the first value-taking letter."""
+    letters = []
+    for a in args:
+        if re.fullmatch(r"-[A-Za-z]+", a):
+            for ch in a[1:]:
+                letters.append(ch)
+                if ch in "mFCctSu":
+                    break
+    return letters
 
 
-def check_bash(agent, cmd, cwd):
-    c = cmd.strip()
-    cs = sanitize(c)
-    if re.search(r"--no-verify|--no-gpg-sign\b|core\.hooksPath|hooksPath", cs):
-        deny("bypassing git hooks is not allowed")
-    if re.search(r"\bgit\s+(merge|rebase\s+.*main)\b|\bgh\s+pr\s+merge\b", cs):
-        deny("merging is done by the owner")
-    if DEPLOY.search(cs):
-        deny("deploying or creating cloud resources needs the owner's explicit yes")
-    if re.search(r"\bgit\s+push\b", c):
+def check_git(agent, argv, words, cwd, ctx):
+    i = 1
+    cfg = []
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-C", "--git-dir", "--work-tree", "--namespace"):
+            i += 2
+        elif a == "-c":
+            if i + 1 >= len(argv):
+                raise Unsure("git -c without value")
+            cfg.append(argv[i + 1])
+            i += 2
+        elif a.startswith(("--git-dir=", "--work-tree=", "--namespace=")) or a in ("--no-pager", "-P", "-p", "--paginate", "--bare", "--no-replace-objects"):
+            i += 1
+        elif a.startswith("-"):
+            raise Unsure(f"git option {a}")
+        else:
+            break
+    if i >= len(argv):
+        return
+    sub, rest = argv[i], argv[i + 1 :]
+    if sub == "push" and i != 1:
+        deny("git global options (-C, -c, --git-dir, --work-tree) are not allowed with push")
+    for kv in cfg:
+        key = kv.split("=", 1)[0].lower()
+        if re.match(r"^(core\.(hookspath|sshcommand|fsmonitor|pager|editor|askpass)|alias\.|include|protocol\.|credential\.helper|filter\.)", key):
+            deny(f"git -c {key} is not allowed")
+    if sub not in KNOWN_GIT:
+        raise Unsure(f"unknown git subcommand {sub!r} (could be an alias)")
+    wi = i + 1  # index into words for expansion checks
+    if sub == "push":
         if agent != "shipper":
             deny("only the shipper pushes, and only after a matching tester PASS")
-        if FORCE.search(c.split("push", 1)[1]) or MAIN_REF.search(c.split("push", 1)[1]):
-            deny("no force pushes, deletes or pushes to main")
+        if cfg:
+            deny("no git -c options on push")
+        if any(w.expand or w.subst for w in words[wi:]):
+            raise Unsure("variable or substitution in git push arguments")
+        pos = []
+        for a in rest:
+            if a.startswith("-"):
+                if a in ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--porcelain"):
+                    continue
+                deny(f"git push option {a} is not allowed (no force, delete, mirror, all, dry run tricks or hook skipping)")
+            pos.append(a)
+        if len(pos) != 2 or pos[0] != "origin":
+            deny("shipper pushes exactly: git push [-u] origin <feature-branch>")
+        ref = pos[1]
+        if ref.startswith("+") or ":" in ref or not re.fullmatch(r"[A-Za-z0-9._/-]+", ref):
+            deny(f"refspec {ref!r} is not a plain branch name")
+        if MAIN_NAME.search(ref) or ref in ("HEAD", "@") or ref.startswith(("refs/", "-")):
+            deny("pushing to main, master, HEAD or full ref names is not allowed")
         ok, why = evidence_ok(cwd)
         if not ok:
             deny(why)
-    if re.search(r"\bgit\s+(checkout|switch)\s+(-f\s+)?(main|master)\b|\bgit\s+branch\s+-[dD]\s+(main|master)\b|\bgit\s+reset\s+--hard\s+\S*(origin|main|master)", c):
-        if agent in ("builder", "tester", "shipper"):
-            deny("subagents do not switch to or reset main")
-    if re.search(r"\bgh\s+pr\s+create\b", c) and agent != "shipper":
-        deny("only the shipper opens pull requests")
-    if re.search(r"\bsudo\b|rm\s+-rf\s+(/|~|\.git\b)", cs):
-        deny("destructive or privileged command")
-    if re.search(r"\b(cat|less|head|tail|grep|source)\b[^|;&]*\s\.env(\s|$)", cs) and agent:
-        deny("subagents do not read .env")
-
-    if agent == "shipper":
-        if CHAIN.search(c):
-            deny("shipper commands cannot be chained or redirected")
-        if not any(re.search(p, c) for p in SHIPPER_ALLOWED):
-            deny("shipper may only run git status/log/diff/push of the feature branch and gh pr create/view")
-    if agent == "builder":
-        if re.search(r"\bgh\b", c):
-            deny("builder does not use gh")
-    if agent == "tester":
-        if re.search(r"\bsed\s+-i|\bperl\s+-p?i|\btee\b|\bgit\s+apply\b|\bgit\s+(restore|checkout)\s+--", c):
-            deny("tester may not rewrite files with shell tools")
-        # allow 2>&1 and redirects to /dev/null or evidence/test paths only
-        for m in re.finditer(r"(?<![0-9&])>>?\s*([^\s;&|]+)", c):
-            target = m.group(1)
-            if target in ("/dev/null",) or TEST_PATH.search("/" + target.lstrip("./")) or target.startswith("&"):
-                continue
-            deny(f"tester may not redirect output into {target}")
-        if re.search(r"\bgit\s+commit\b", c):
+        return
+    if sub == "commit":
+        if "--no-verify" in rest or "--no-gpg-sign" in rest or "n" in short_flags(rest):
+            deny("skipping hooks on commit (--no-verify, -n) is not allowed")
+        if agent == "tester":
             staged = git("diff", "--cached", "--name-only", cwd=cwd).splitlines()
             bad = [f for f in staged if not TEST_PATH.search("/" + f)]
             if bad:
                 deny("tester commits may contain only test files; staged non-test files: " + ", ".join(bad[:5]))
+        return
+    if sub == "merge":
+        deny("merging is done by the owner")
+    if sub in ("pull", "rebase", "filter-branch", "symbolic-ref") and agent:
+        deny(f"git {sub} is not allowed for agents")
+    if sub in ("checkout", "switch") and agent:
+        if any(MAIN_NAME.search(a) for a in rest if not a.startswith("-")):
+            deny("agents do not switch to main")
+    if sub == "reset" and agent and "--hard" in rest and any(re.search(r"(origin|main|master)", a) for a in rest if not a.startswith("-")):
+        deny("agents do not hard-reset to origin or main")
+    if sub == "branch" and any(a in ("-d", "-D", "--delete", "-m", "-M", "-f", "--force") for a in rest) and any(MAIN_NAME.search(a) for a in rest):
+        deny("main branch is not modified by agents")
+    if sub == "update-ref" and re.search(r"refs/heads/(main|master)", " ".join(rest)):
+        deny("agents do not rewrite main")
+    if sub == "config":
+        joined = " ".join(rest).lower()
+        reading = any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in rest)
+        if not reading and re.search(r"hookspath|^alias\.|\balias\.", joined):
+            deny("changing git hooks path or aliases is not allowed")
+    if sub == "remote" and agent and rest and rest[0] in ("add", "set-url", "remove", "rm", "rename"):
+        deny("agents do not change remotes")
+
+
+def check_gh(agent, argv):
+    sub = tuple(argv[1:3])
+    if sub[:2] == ("pr", "create"):
+        if agent != "shipper":
+            deny("only the shipper opens pull requests")
+        return
+    if sub in GH_READ:
+        return
+    deny("only read-only gh commands are allowed (and gh pr create for the shipper); merging and settings are done by the owner")
+
+
+def check_simple(agent, argv, words, seg, cwd, depth, ctx):
+    name = clean_cmd_name(argv[0])
+    w0 = words[0]
+    if w0.expand or w0.subst:
+        raise Unsure("command name comes from a variable or substitution")
+    if name in ("sudo", "doas", "su"):
+        deny("privileged commands are not allowed")
+    if name == "eval":
+        if any(w.expand or w.subst for w in words[1:]):
+            raise Unsure("eval with variables")
+        analyze_string(agent, " ".join(argv[1:]), cwd, depth + 1, ctx)
+        return
+    if name in SHELLS:
+        script = None
+        k = 1
+        while k < len(argv):
+            a = argv[k]
+            if re.fullmatch(r"-[A-Za-z]+", a) and "c" in a[1:]:
+                if k + 1 >= len(argv) or words[k + 1].expand or words[k + 1].subst:
+                    raise Unsure("shell -c with a variable or no script")
+                script = argv[k + 1]
+                break
+            k += 1
+        if script is not None:
+            analyze_string(agent, script, cwd, depth + 1, ctx)
+            return
+        if seg.hds:
+            for h in seg.hds:
+                analyze_string(agent, ctx["heredocs"][h]["body"], cwd, depth + 1, ctx)
+            return
+        if seg.herestrings:
+            for hs in seg.herestrings:
+                if hs is None or hs.expand or hs.subst:
+                    raise Unsure("here-string into a shell with variables")
+                analyze_string(agent, hs.text, cwd, depth + 1, ctx)
+            return
+        if any(not a.startswith("-") for a in argv[1:]):
+            if agent == "shipper":
+                deny("shipper does not run scripts")
+            return  # a script file (piped input is then data): contents are not analysed (documented limit)
+        if seg.piped_in:
+            raise Unsure("a shell reading commands from a pipe")
+        return
+    if name in INTERPRETERS:
+        code = []
+        consumed = set()
+        for k, a in enumerate(argv[1:], 1):
+            if a in ("-c", "-e", "-p", "--eval", "--print", "-E") and k + 1 < len(argv):
+                code.append(argv[k + 1])
+                consumed.add(k + 1)
+        has_script = any(k not in consumed and not a.startswith("-") for k, a in enumerate(argv) if k >= 1)
+        for h in seg.hds:
+            code.append(ctx["heredocs"][h]["body"])
+        for hs in seg.herestrings:
+            if hs is not None:
+                code.append(hs.text)
+        if seg.piped_in and not code and not has_script:
+            raise Unsure("interpreter reading code from a pipe")
+        for c in code:
+            scan_code(c, agent)
+        return
+    # heredocs and here-strings feeding something that is neither data nor a known interpreter
+    if (seg.hds or seg.herestrings) and name not in DATA_READERS:
+        raise Unsure(f"heredoc into {name}")
+    if name in ("source", "."):
+        if agent == "shipper":
+            deny("shipper does not source scripts")
+    if name == "git":
+        check_git(agent, argv, words, cwd, ctx)
+    elif name == "gh":
+        check_gh(agent, argv)
+    elif name in DEPLOY_TOOLS:
+        deny("deploying or creating cloud resources needs the owner's explicit yes")
+    elif name == "supabase":
+        if not all(a in ("--version", "-v", "--help", "-h", "help") for a in argv[1:]) or len(argv) == 1:
+            deny("supabase CLI commands can change a cloud project; the owner does that")
+    elif name == "eas":
+        if not (len(argv) >= 2 and argv[1] == "whoami") and not (argv[1:2] == ["build"] and "--local" in argv):
+            deny("eas commands other than whoami and local builds need the owner's yes")
+    elif name == "docker" and argv[1:2] in (["push"], ["login"], ["logout"], ["trust"]):
+        deny("docker push and login are not allowed")
+    elif name in ("npm", "pnpm", "yarn") and argv[1:2] and argv[1] in ("publish", "login", "adduser", "token", "owner", "deprecate", "unpublish"):
+        deny("publishing or logging in to a package registry is not allowed")
+    elif name in ("npx", "pnpx", "bunx", "pnpm", "npm", "yarn") and re.search(r"\bskills\b", " ".join(argv)) and re.search(r"\b(add|install|remove|update|init)\b", " ".join(argv)):
+        deny("installing or changing agent skills needs the owner's approval")
+    elif name == "rm":
+        recursive = any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*", a) or a == "--recursive" for a in argv[1:])
+        targets = [a for a in argv[1:] if not a.startswith("-")]
+        if recursive and any(t in ("/", "~", ".", "..", "*", ".git", "/Users", "$HOME") or t.rstrip("/") in ("/Users/USER", "") or t.endswith("/.git") for t in targets):
+            deny("recursive delete of a dangerous path")
+    if name in READ_ENV_CMDS and any(ENV_FILE.search(a) for a in argv[1:]):
+        deny("reading .env files is not allowed (credentials never appear in the session)")
+    for op, target in seg.redirs:
+        if target is not None and op in ("<",) and ENV_FILE.search(target.text):
+            deny("reading .env files is not allowed")
+    if agent == "builder" and name == "gh":
+        deny("builder does not use gh")
+    if agent == "tester":
+        if name == "sed" and any(re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", a) or a.startswith("-i") or a == "--in-place" for a in argv[1:]):
+            deny("tester may not rewrite files with sed -i")
+        if name == "perl" and any(re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", a) for a in argv[1:]):
+            deny("tester may not rewrite files with perl -i")
+        if name in ("tee", "patch", "truncate", "dd", "install"):
+            deny(f"tester may not write files with {name}")
+        if name == "git" and argv[1:2] in (["apply"], ["restore"]):
+            deny("tester may not rewrite files with git apply or restore")
+        if name == "git" and argv[1:2] == ["checkout"] and "--" in argv:
+            deny("tester may not rewrite files with git checkout --")
+    for op, target in seg.redirs:
+        if op in (">", ">>", ">|", "&>") and target is not None and agent == "tester":
+            t = target.text
+            if target.expand or target.subst:
+                raise Unsure("redirect target from a variable")
+            if t == "/dev/null" or TEST_PATH.search("/" + t.lstrip("./")):
+                continue
+            deny(f"tester may not redirect output into {t}")
+        if op in (">", ">>", ">|", "&>") and target is not None and agent and PROTECTED.search("/" + target.text.lstrip("./")):
+            deny(f"agents may not redirect output into guardrail files: {target.text}")
+
+
+def unwrap(words):
+    """Strip env assignments, reserved words and wrapper commands. Return the real words or None."""
+    ws = list(words)
+    changed = True
+    while ws and changed:
+        changed = False
+        t = ws[0].text
+        if t in SKIP_WORDS:
+            return None
+        if t in KEEP_WORDS:
+            ws.pop(0)
+            changed = True
+            continue
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", t) and not ws[0].subst:
+            ws.pop(0)
+            changed = True
+            continue
+        name = clean_cmd_name(t)
+        if name == "env":
+            ws.pop(0)
+            while ws and (ws[0].text.startswith("-") or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", ws[0].text)):
+                opt = ws.pop(0).text
+                if opt in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                    if opt in ("-S", "--split-string"):
+                        raise Unsure("env -S")
+                    if ws:
+                        ws.pop(0)
+            changed = True
+        elif name in ("command", "builtin", "exec", "nohup", "stdbuf", "setsid", "time", "nice", "ionice", "timeout", "caffeinate"):
+            ws.pop(0)
+            if name == "command" and ws and ws[0].text in ("-v", "-V"):
+                return None
+            while ws and ws[0].text.startswith("-"):
+                opt = ws.pop(0).text
+                if name in ("nice", "ionice", "stdbuf") and opt in ("-n", "-c", "-i", "-o", "-e", "-p", "-t") and ws:
+                    ws.pop(0)
+            if name == "timeout" and ws:
+                ws.pop(0)  # duration
+            if name == "nice" and ws and ws[0].text.lstrip("-+").isdigit():
+                ws.pop(0)
+            changed = True
+        elif name == "xargs":
+            ws.pop(0)
+            while ws and ws[0].text.startswith("-"):
+                opt = ws.pop(0).text
+                if opt in ("-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a") and ws:
+                    ws.pop(0)
+            changed = True
+    return ws or None
+
+
+def analyze_string(agent, cmd, cwd, depth, parent_ctx=None):
+    if depth > 6:
+        raise Unsure("commands nested too deeply")
+    toks, substs, heredocs = tokenize(cmd)
+    ctx = {"heredocs": heredocs}
+    for inner in substs:
+        analyze_string(agent, inner, cwd, depth + 1)
+    segs = segments(toks)
+    if agent == "shipper" and depth == 0:
+        if len(segs) != 1 or substs or segs[0].redirs or segs[0].hds or segs[0].herestrings:
+            deny("shipper commands cannot be chained, redirected or use substitutions")
+    for seg in segs:
+        for h in seg.hds:
+            body = heredocs[h]["body"]
+            if not heredocs[h]["quoted"] and re.search(r"\$\(|`", body):
+                # unquoted heredoc bodies expand substitutions
+                for m in re.finditer(r"\$\(([^()]*)\)|`([^`]*)`", body):
+                    analyze_string(agent, m.group(1) or m.group(2), cwd, depth + 1)
+        words = unwrap(seg.words)
+        if not words:
+            continue
+        argv = [w.text for w in words]
+        check_simple(agent, argv, words, seg, cwd, depth, ctx)
+        if agent == "shipper" and depth == 0:
+            shipper_whitelist(argv)
+
+
+def shipper_whitelist(argv):
+    name = clean_cmd_name(argv[0])
+    if name == "git" and len(argv) >= 2 and argv[1] in SHIPPER_GIT_READ | {"push"}:
+        return
+    if name == "git" and argv[1:3] == ["remote", "-v"]:
+        return
+    if name == "git" and argv[1:3] == ["branch", "--show-current"]:
+        return
+    if name == "gh":
+        return
+    if name in ("ls",) or (name == "cat" and len(argv) == 2 and not ENV_FILE.search(argv[1])):
+        return
+    if name == "jq" and len(argv) == 3 and re.fullmatch(r"\.claude/evidence/[0-9a-f]{7,40}\.json", argv[2]):
+        return
+    deny("shipper may only run read-only git, git push of the feature branch, and gh pr create or view")
+
+
+# --------------------------------------------------------------------------------------
+# Files and MCP
+# --------------------------------------------------------------------------------------
+def check_file(agent, path):
+    p = path.replace("\\", "/")
+    if ENV_FILE.search(p):
+        deny("editing .env files is not allowed; the owner fills credentials")
+    if agent is None:
+        return
+    if agent == "shipper":
+        deny("shipper never edits files")
+    if agent == "tester":
+        if not TEST_PATH.search(p):
+            deny(f"tester may only edit test files, evals, verified/ models or evidence, not {path}")
+        return
+    if agent == "builder":
+        if PROTECTED.search(p):
+            deny(f"builder may not edit guardrail, CI, MCP config or evidence files: {path}")
+        return
+    deny(f"unknown agent {agent}")
+
+
+MCP_READ = re.compile(r"(^|[_-])(get|list|search|read|query|fetch|describe|find|view|check|resolve|docs|snapshot|screenshot|status|info|show|inspect|logs|count|diff|compare)([_-]|$)", re.I)
+MCP_WRITE = re.compile(
+    r"(create|update|delete|remove|write|push|merge|deploy|apply|execute|run|set|add|edit|close|reopen|assign|approve|submit|cancel|pause|restore|reset|rebase|fork|enable|disable|upload|send|post|commit|branch|migrate|drop|truncate|insert|dismiss|request|lock|unlock|transfer|rename|publish|invite|revoke|grant|confirm|install|trigger|dispatch|rerun|comment|review)",
+    re.I,
+)
+MCP_LOCAL_BROWSER = {"playwright"}
+
+
+def check_mcp(agent, tool):
+    parts = tool.split("__")
+    server = parts[1] if len(parts) > 1 else ""
+    action = "__".join(parts[2:]) if len(parts) > 2 else ""
+    if agent == "shipper":
+        deny("shipper does not use MCP tools")
+    if server in MCP_LOCAL_BROWSER:
+        # local browser automation against the dev app: no repository, cloud or account writes
+        return
+    if MCP_WRITE.search(action) and not (server == "supabase" and re.fullmatch(r"(execute_sql)", action) and agent is None):
+        deny(f"MCP write action {tool} is not allowed; writes, pushes and merges are done by the owner")
+    if server == "supabase" and action == "execute_sql" and agent is not None:
+        deny("subagents do not run SQL through the Supabase MCP")
+    if not MCP_READ.search(action):
+        deny(f"MCP tool {tool} is not recognised as read-only")
 
 
 def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
-        sys.exit(0)
-    agent = data.get("agent_type")
+        sys.exit(2)
+    agent = data.get("agent_type") or None
     if agent not in (None, "builder", "tester", "shipper"):
-        agent = "unknown" if agent else None
+        agent = "builder"  # an agent we do not know: apply the builder's restrictions
     tool = data.get("tool_name", "")
     inp = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
     try:
         if tool == "Bash":
-            check_bash(agent, inp.get("command", ""), cwd)
+            analyze_string(agent, inp.get("command", ""), cwd, 0)
         elif tool in ("Edit", "Write", "NotebookEdit"):
             check_file(agent, inp.get("file_path") or inp.get("notebook_path") or "")
+        elif tool.startswith("mcp__"):
+            check_mcp(agent, tool)
+    except Unsure as e:
+        deny(f"could not safely understand this command ({e}). Rewrite it more simply.")
     except SystemExit:
         raise
-    except Exception as e:  # fail closed for subagents, open for the main session
-        if agent:
-            deny(f"guard error ({e}); subagent action refused")
-        print(f"guard warning: {e}", file=sys.stderr)
+    except Exception as e:
+        deny(f"guard error ({type(e).__name__}: {e}); blocked because it is unsure")
     sys.exit(0)
 
 

@@ -19,3 +19,7 @@ Three agents in `.claude/agents/`, coordinated by the main session one task at a
 
 - A tester PASS names an exact SHA. A later commit that changes only `task.md` (status bookkeeping) is re-run by the tester so evidence always matches HEAD. There is no ancestor shortcut.
 - Agents cannot build themselves, so Phase 0 is done by the main session on a feature branch. Agents are first exercised in Phase 1 after a session reload.
+
+## Limits of the guard (added after review)
+
+The hook is a guardrail, not a security boundary. It parses shell commands, looks through `bash -c`, `eval`, heredocs and prefixes, and blocks when unsure. It cannot read script files. Protected main and required CI are the real control. Details and tests: `docs/guardrails.md`.
