@@ -23,7 +23,7 @@ TEST_PATH = re.compile(
     r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/tests?/)|(/__tests__/)|(/e2e/)|(/evals?/)|(/verified/)|(/\.claude/evidence/)|(/test-reports/)"
 )
 PROTECTED = re.compile(
-    r"(/\.claude/(settings[^/]*\.json|hooks/|agents/))|(/\.githooks/)|(/\.github/)|(/\.claude/evidence/)|(/\.mcp\.json$)"
+    r"(/\.claude/(settings[^/]*\.json|hooks/|agents/|skills/))|(/\.agents/)|(/\.githooks/)|(/\.github/)|(/\.claude/evidence/)|(/\.mcp\.json$)"
 )
 ENV_FILE = re.compile(r"(^|/)\.env(\.(?!example$)[^/]*)?$")
 
@@ -740,7 +740,15 @@ MCP_WRITE = re.compile(
     r"(create|update|delete|remove|write|push|merge|deploy|apply|execute|run|set|add|edit|close|reopen|assign|approve|submit|cancel|pause|restore|reset|rebase|fork|enable|disable|upload|send|post|commit|branch|migrate|drop|truncate|insert|dismiss|request|lock|unlock|transfer|rename|publish|invite|revoke|grant|confirm|install|trigger|dispatch|rerun|comment|review)",
     re.I,
 )
-MCP_LOCAL_BROWSER = {"playwright"}
+# Playwright MCP (Microsoft) drives a local browser. Its docs say it is not a security boundary and that
+# browser_run_code_unsafe is RCE-equivalent, so only an explicit list of everyday page actions is allowed.
+PLAYWRIGHT_ALLOWED = {
+    "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_take_screenshot", "browser_click",
+    "browser_hover", "browser_type", "browser_fill_form", "browser_select_option", "browser_press_key",
+    "browser_wait_for", "browser_tabs", "browser_console_messages", "browser_network_requests", "browser_resize",
+    "browser_close", "browser_handle_dialog", "browser_find", "browser_generate_locator",
+    "browser_verify_element_visible", "browser_verify_list_visible", "browser_verify_text_visible", "browser_verify_value",
+}
 
 
 def check_mcp(agent, tool):
@@ -749,13 +757,12 @@ def check_mcp(agent, tool):
     action = "__".join(parts[2:]) if len(parts) > 2 else ""
     if agent == "shipper":
         deny("shipper does not use MCP tools")
-    if server in MCP_LOCAL_BROWSER:
-        # local browser automation against the dev app: no repository, cloud or account writes
+    if server == "playwright":
+        if action not in PLAYWRIGHT_ALLOWED:
+            deny(f"Playwright tool {action} is not on the allowed list (no arbitrary code, cookies, storage, uploads or routing)")
         return
-    if MCP_WRITE.search(action) and not (server == "supabase" and re.fullmatch(r"(execute_sql)", action) and agent is None):
+    if MCP_WRITE.search(action):
         deny(f"MCP write action {tool} is not allowed; writes, pushes and merges are done by the owner")
-    if server == "supabase" and action == "execute_sql" and agent is not None:
-        deny("subagents do not run SQL through the Supabase MCP")
     if not MCP_READ.search(action):
         deny(f"MCP tool {tool} is not recognised as read-only")
 

@@ -1,6 +1,6 @@
 # 0016 Agent skills
 
-- Status: proposed. Nothing is installed. The owner approves or rejects each candidate. After approval the chosen skills are installed without `-y`, and this ADR is updated (or superseded) with what was installed.
+- Status: proposed (the install decision below is the owner's; the ADR is accepted with the rest). Three skills installed from reviewed, pinned local copies; the others are not installed.
 - Date: 2026-12-29
 
 ## Context
@@ -38,8 +38,12 @@ Skills were searched with the find-skills skill (`npx skills find`, plus owner-s
 
 ## Decision
 
-Pending the owner's approval of the three recommended skills.
+The owner approved (2026-12-29) `supabase-postgres-best-practices` and `frontend-design`, and approved `web-design-guidelines` only if it runs from a reviewed, pinned local copy.
+
+- `web-design-guidelines` does: it bundles `references/command.md`, pinned to upstream commit `434b7f91364665f2f733b310ec54809bf8f37937`, with SHA-256 `d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234` (checked on 2026-12-29), and its instructions say never to fetch rules from the network. One edit: the maintainer-only "update" section, which held a download command, was replaced by "the owner replaces the file by hand".
+- The three skills were installed by copying the files read during review into `.claude/skills/`, not by running the installer, so nothing was downloaded at install time. The files were fetched on 2026-12-29 from each repository's default branch; the commit was not recorded. `.claude/skills/MANIFEST.sha256` records the hash of every installed file, which is what pins them.
+- The guard blocks agents from editing `.claude/skills/` and `.agents/`. Prettier ignores them so the hashes stay stable.
 
 ## Consequences
 
-- Installed skills appear in `skills-lock.json` and are reviewed in a pull request. Skills can change upstream, so updates are never automatic.
+- Installed skills live in `.claude/skills/` with a hash manifest and are reviewed in a pull request. Skills can change upstream, so updates are never automatic.
