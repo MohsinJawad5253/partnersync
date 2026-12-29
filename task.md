@@ -1,0 +1,145 @@
+# task.md
+
+Single source of truth for work. Read it at the start of every session and update it at every status change.
+
+Statuses: `todo`, `building`, `testing`, `verified`, `pushed`, `blocked`.
+`verified` is set only after a tester PASS on the exact commit (evidence file `.claude/evidence/<sha>.json`, kept outside git). A later commit that changes only `task.md` is re-run by the tester so the PASS always names HEAD.
+
+Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session proposes small tasks and the owner approves them (owner rule).
+
+## Phase 0: Foundation
+
+### P0-01 Monorepo toolchain
+
+- Status: testing
+- Description: pnpm + Turborepo workspace, strict TypeScript, ESLint, Prettier, Vitest, one smoke package (`packages/domain`).
+- Acceptance: `pnpm check` (lint, format, typecheck, test, build) passes from a clean install. Node and package versions are pinned.
+- Depends on: none
+- Evidence: `pnpm check` passed in the main session (lint, format, 1 typecheck, 3 tests, build). Local Node 24.24.0 and pnpm 12.31.0 under `.tools/` (gitignored). Not yet verified by the tester.
+- Commit: cf3c975
+- ADR: 0002
+
+### P0-02 CLAUDE.md, task.md, plan, domain notes, ADR template
+
+- Status: testing
+- Description: short CLAUDE.md with commands, architecture rules and workflow. This file. `plan.md`. `docs/domain.md` without real names. ADR 0001.
+- Acceptance: files exist; task fields match the brief; CLAUDE.md is short; no real organisation names in any tracked file.
+- Depends on: none
+- Evidence: name and secret scan of all files and history found none (see P0-13).
+- Commit: 7c85a53
+- ADR: 0001
+
+### P0-03 Version matrix
+
+- Status: testing
+- Description: record versions from registries and engine fields with the reasons for pins.
+- Acceptance: ADR 0002 lists pins and the compatibility facts behind them.
+- Depends on: none
+- Evidence: registry reads 2026-12-29. Found TypeScript 7.1.2 exists but typescript-eslint 8.79.0 supports `<6.1.0`, so TypeScript 6.0.3 is pinned. vitest 5 and pg-boss 12 need Node 22.12 or newer.
+- Commit: d74942d (ADR 0002 is part of the ADR commit)
+- ADR: 0002
+
+### P0-04 Docker Compose twin
+
+- Status: testing
+- Description: Postgres 17 with pgvector, an S3-compatible store (SeaweedFS, because MinIO no longer publishes images), Mailpit. A script connects to each.
+- Acceptance: containers healthy; `node tools/check-local.mjs` passes; the app role cannot bypass RLS (P0-12 local run).
+- Depends on: none
+- Evidence: containers healthy; check-local printed PASS for postgres (PostgreSQL 17.12, pgvector present), s3 and mailpit.
+- Commit: 4c9fb6d
+- ADR: 0007, 0021
+
+### P0-05 CI workflow
+
+- Status: testing
+- Description: GitHub Actions with pinned action SHAs: checks, RLS proof against a Postgres service, full-history secret scan, dependency audit.
+- Acceptance: workflow is valid and runs the same commands as `pnpm check`. Protection rules are set by the owner after the first push.
+- Depends on: P0-01, P0-04
+- Evidence: not yet run on GitHub (nothing is pushed). Locally: `pnpm audit` found no known vulnerabilities, gitleaks over the whole history found no leaks, YAML parse not run because no YAML tool is installed. First real run happens on the owner's first push.
+- Commit: 47f768f
+- ADR: 0017
+
+### P0-06 Agents
+
+- Status: testing
+- Description: builder, tester, shipper in `.claude/agents/` with the fewest tools.
+- Acceptance: three files with name, description, tool allowlist; behaviours match ADR 0013.
+- Depends on: none
+- Evidence: files written. The hook payload carries `agent_type` for subagents (Claude Code docs, read 2026-12-29), which the guard uses.
+- Commit: 66376db
+- ADR: 0013
+
+### P0-07 Guard hooks and pre-push check
+
+- Status: testing
+- Description: PreToolUse guard (`.claude/hooks/guard.py`), settings, `.githooks/pre-push`, and a block-test script.
+- Acceptance: `bash .claude/hooks/test-blocks.sh` passes: pushes by non-shippers, force pushes, pushes to main, deletes, merges, deploys, hook bypass, editing guardrail files, tester editing product code, builder forging evidence, pre-push without matching PASS.
+- Depends on: P0-06
+- Evidence: 46 of 46 checks pass in the main session. The guard also blocked a real command in this session that contained a forbidden flag inside a heredoc, which showed the hook is live. A side effect was fixed (words inside quotes and heredocs no longer trigger rules).
+- Commit: f002f69
+- ADR: 0013
+
+### P0-08 Threat model
+
+- Status: testing
+- Description: one-page STRIDE-lite threat model.
+- Acceptance: each threat maps to a mitigation and a test or task.
+- Depends on: none
+- Evidence: `docs/threat-model.md`.
+- Commit: 9d5665b
+- ADR: 0009, 0015, 0019
+
+### P0-09 Skills search
+
+- Status: blocked (waiting for the owner to approve a shortlist; nothing is installed)
+- Description: find skills for Next.js, Express, Expo, PostgreSQL, testing, security, accessibility, UI design.
+- Acceptance: each candidate has source, installs, purpose and reason; SKILL.md and scripts were read; official publishers preferred; nothing installed without approval and never with `-y`.
+- Depends on: none
+- Evidence: results and the read-through are in ADR 0016. Three recommended: Supabase Postgres best practices, Vercel web design guidelines, Anthropic frontend design.
+- Commit: d7f5d4d
+- ADR: 0016
+
+### P0-10 Initial ADRs
+
+- Status: testing
+- Description: ADRs 0002 to 0020, proposed except 0007 (accepted by the owner) and 0001.
+- Acceptance: each has status, context, options, decision, consequences.
+- Depends on: P0-03
+- Evidence: 20 files in `decisions/`. Drizzle and Better Auth findings are from their official docs read on 2026-12-29.
+- Commit: d74942d
+- ADR: all
+
+### P0-11 free-tier-limits.md
+
+- Status: testing
+- Description: every limit, what happens at the limit, upgrade path, demo-only statement.
+- Acceptance: each limit has a source and read date.
+- Depends on: none
+- Evidence: `docs/free-tier-limits.md`.
+- Commit: d67c9c1
+- ADR: 0007, 0020
+
+### P0-12 Supabase RLS proof
+
+- Status: blocked (needs the owner's free Supabase project; local part done)
+- Description: prove on a free Supabase project that a custom role without BYPASSRLS can be created, logs in through the pooler, is blocked by RLS including reused connections, that the Data API roles have no grants, and that buckets are private. If it fails, stop and compare Neon.
+- Acceptance: `node tools/rls-proof/run.mjs supabase` passes in session and transaction pooler modes.
+- Depends on: P0-04
+- Evidence: local run against Docker Postgres passed 13 of 13 checks (role flags, own-org visibility, zero rows with no setting or an empty string on a reused single connection, no leak outside the transaction, WITH CHECK, cannot disable RLS, cannot become postgres). Hosted run not done: no account yet.
+- Commit: 723d2e2
+- ADR: 0007, 0009
+
+### P0-13 Publication gate (public repository)
+
+- Status: testing
+- Description: before the first push, scan all files and the full history for secrets, personal data and real organisation names, and show the owner the scan result and the file list.
+- Acceptance: private context file is outside the repo and gitignored and in no reachable commit; scan clean; owner has seen the result; no push without the owner's yes.
+- Depends on: P0-02
+- Evidence: gitleaks (git mode, 12 commits) found no leaks. Pattern search for real names, personal names, local paths and email addresses found none in files or history diffs, except the author identity in commit metadata: every commit carries the owner's personal email address. Decision needed (see report).
+- Commit: n/a (no code)
+- ADR: 0017
+
+## Open notes
+
+- ADR 0021 records why SeaweedFS replaced MinIO in the local stack.
+- Phase 1 onward: tasks not yet defined. They are proposed and approved by the owner before each phase.

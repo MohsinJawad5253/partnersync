@@ -17,4 +17,5 @@ Three agents in `.claude/agents/`, coordinated by the main session one task at a
 
 ## Consequences
 
+- A tester PASS names an exact SHA. A later commit that changes only `task.md` (status bookkeeping) is re-run by the tester so evidence always matches HEAD. There is no ancestor shortcut.
 - Agents cannot build themselves, so Phase 0 is done by the main session on a feature branch. Agents are first exercised in Phase 1 after a session reload.
