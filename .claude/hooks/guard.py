@@ -586,7 +586,7 @@ def check_simple(agent, argv, words, seg, cwd, depth, ctx):
     elif name == "rm":
         recursive = any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*", a) or a == "--recursive" for a in argv[1:])
         targets = [a for a in argv[1:] if not a.startswith("-")]
-        if recursive and any(t in ("/", "~", ".", "..", "*", ".git", "/Users", "$HOME") or t.rstrip("/") in ("/Users/USER", "") or t.endswith("/.git") for t in targets):
+        if recursive and any(t in ("/", "~", ".", "..", "*", ".git", "/Users", "$HOME") or t.rstrip("/") in (os.path.expanduser("~"), "") or t.endswith("/.git") for t in targets):
             deny("recursive delete of a dangerous path")
     if name in READ_ENV_CMDS and any(ENV_FILE.search(a) for a in argv[1:]):
         deny("reading .env files is not allowed (credentials never appear in the session)")
