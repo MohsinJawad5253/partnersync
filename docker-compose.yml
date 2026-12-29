@@ -1,0 +1,38 @@
+# Local twin of the free-tier stack (ADR 0007). Development only: the passwords below are not secrets.
+# Ports are bound to 127.0.0.1 only.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres-dev-only
+      POSTGRES_DB: partnersync
+    ports: ["127.0.0.1:54322:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d partnersync"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  s3:
+    # S3-compatible store standing in for Supabase Storage. MinIO no longer publishes images, see ADR 0021.
+    image: chrislusf/seaweedfs:latest
+    command: server -s3 -s3.config=/etc/seaweedfs/s3.json -dir=/data
+    ports: ["127.0.0.1:8333:8333"]
+    volumes: ["s3data:/data", "./docker/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  pgdata:
+  s3data:
