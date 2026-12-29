@@ -341,7 +341,7 @@ KNOWN_GIT = {
     "for-each-ref", "format-patch", "gc", "grep", "hash-object", "init", "log", "ls-files", "ls-remote", "ls-tree",
     "merge", "merge-base", "mv", "notes", "pull", "push", "rebase", "reflog", "remote", "reset", "restore", "rev-list",
     "rev-parse", "revert", "rm", "shortlog", "show", "show-ref", "stash", "status", "submodule", "switch", "symbolic-ref",
-    "tag", "update-ref", "version", "worktree", "var",
+    "tag", "update-ref", "version", "worktree", "var", "bundle", "filter-repo", "fsck", "prune", "repack",
 }
 DEPLOY_TOOLS = {
     "vercel", "flyctl", "fly", "render", "netlify", "wrangler", "firebase", "heroku", "terraform", "pulumi", "kubectl",
@@ -411,6 +411,8 @@ def check_git(agent, argv, words, cwd, ctx):
             i += 2
         elif a.startswith(("--git-dir=", "--work-tree=", "--namespace=")) or a in ("--no-pager", "-P", "-p", "--paginate", "--bare", "--no-replace-objects"):
             i += 1
+        elif a in ("--version", "--help", "-h", "--html-path", "--man-path", "--info-path", "--exec-path"):
+            return
         elif a.startswith("-"):
             raise Unsure(f"git option {a}")
         else:
@@ -463,7 +465,7 @@ def check_git(agent, argv, words, cwd, ctx):
         return
     if sub == "merge":
         deny("merging is done by the owner")
-    if sub in ("pull", "rebase", "filter-branch", "symbolic-ref") and agent:
+    if sub in ("pull", "rebase", "filter-branch", "filter-repo", "symbolic-ref") and agent:
         deny(f"git {sub} is not allowed for agents")
     if sub in ("checkout", "switch") and agent:
         if any(MAIN_NAME.search(a) for a in rest if not a.startswith("-")):
