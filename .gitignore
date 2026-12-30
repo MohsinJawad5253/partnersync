@@ -25,3 +25,6 @@ private-data/
 # private context kept outside the repo (names real organisations)
 docs/PROJECT_CONTEXT.md
 **/PROJECT_CONTEXT*
+
+# written by Next.js itself when its server starts (agent rules text); not ours to commit
+apps/web/AGENTS.md

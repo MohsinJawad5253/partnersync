@@ -34,7 +34,7 @@ Made-up data from earlier runs of this proof (even failed ones) is recognised an
 
 ## The secrets file
 
-One file, outside the repository, readable only by you. The proof refuses a file that is inside the repository (after following links), named `.env`, a link or directory instead of a regular file, owned by another user, or readable or writable by group or others.
+One file, outside the repository, readable only by you. The proof refuses a file that is inside the repository (after following links), named `.env`, a directory or something that is not a regular file once links are followed (a link to a regular file outside the repository is accepted), owned by another user, or readable or writable by group or others.
 
 ```
 SUPABASE_ADMIN_DATABASE_URL=postgresql://postgres.PROJECT_REF:ADMIN_PASSWORD@HOST:5432/postgres

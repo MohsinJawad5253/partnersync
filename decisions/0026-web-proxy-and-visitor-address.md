@@ -32,6 +32,6 @@
 ## Consequences
 
 - One shared secret to set in two places on a hosted deployment. A wrong or missing secret means all visitors share one rate-limit bucket, not a security hole.
-- 19 allowlist entries to maintain when the API gains a route the web needs. A test compares the allowlist with the API's declared routes.
+- 19 allowlist entries to maintain when the API gains a route the web needs. There is no automatic comparison with the API's declared routes (`apps/web` cannot import the API): a unit test in the web app fixes the list at 19 pairs, so a change must be made on purpose, and the browser suite exercises each page against the real API.
 - The browser tests need `pnpm build` first and the local Postgres.
 - Dev-only dependencies: `@playwright/test` (Apache-2.0) and `@axe-core/playwright` with `axe-core` (MPL-2.0, file-level copyleft, used unmodified and not distributed). The owner decides whether MPL-2.0 is acceptable.
