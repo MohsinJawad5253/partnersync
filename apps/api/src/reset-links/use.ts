@@ -32,7 +32,9 @@
 //
 // A claimed row without a `reset_link.used` row means the OUTCOME IS UNKNOWN: Better Auth may or may not have changed the
 // password (for example the connection was lost after Better Auth committed, or the process stopped between the two
-// steps). A `reset_link.failed` row says Better Auth refused. In every case the link cannot be used again; the person
+// steps). A `reset_link.failed` row says only that the call to Better Auth raised an error: it does NOT prove that the
+// password is unchanged (Better Auth can commit and then the call can still throw, for example when the connection is
+// lost), so it does not settle the outcome either. In every case the link cannot be used again; the person
 // tries their old password or asks the Admin for a new link.
 //
 // Every refusal before the claim, and every failure after it, is the same answer: 400 `reset_link_invalid`, one message,
