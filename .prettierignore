@@ -1,0 +1,10 @@
+.tools
+node_modules
+dist
+pnpm-lock.yaml
+.turbo
+coverage
+.agents
+skills-lock.json
+
+.claude/skills

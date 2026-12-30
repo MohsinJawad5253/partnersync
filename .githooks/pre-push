@@ -1,0 +1,33 @@
+#!/bin/sh
+# Refuses pushes that are not a plain push of a feature branch whose HEAD has a tester PASS.
+# Also refuses commits whose author or committer is not a GitHub noreply address (the repo is public).
+# The only push to main this allows is the owner's one-time creation of main from the local main branch.
+# Local hooks can be bypassed (--no-verify); CI and protected main are the real backstop (ADR 0013).
+zero=0000000000000000000000000000000000000000
+root=$(git rev-parse --show-toplevel)
+while read local_ref local_sha remote_ref remote_sha; do
+  main_creation=0
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      if [ "$remote_sha" != "$zero" ] || [ "$local_ref" != "$remote_ref" ]; then
+        echo "pre-push: pushing to $remote_ref is not allowed (only the first creation of main from local main)" >&2; exit 1
+      fi
+      main_creation=1;;
+  esac
+  if [ "$local_sha" = "$zero" ]; then echo "pre-push: deleting remote branches is not allowed" >&2; exit 1; fi
+  if [ "$remote_sha" != "$zero" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "pre-push: non-fast-forward (force) push refused" >&2; exit 1
+  fi
+  bad=$(git log --format='%ae%n%ce' "$local_sha" --not --remotes 2>/dev/null | grep -v '@users\.noreply\.github\.com$' | head -1)
+  if [ -n "$bad" ]; then
+    echo "pre-push: a commit has an author or committer address that is not a GitHub noreply address" >&2; exit 1
+  fi
+  if [ "$main_creation" = 1 ]; then continue; fi
+  ev="$root/.claude/evidence/$local_sha.json"
+  if [ ! -f "$ev" ]; then echo "pre-push: no tester evidence for $local_sha" >&2; exit 1; fi
+  result=$(jq -r '.result' "$ev" 2>/dev/null); sha=$(jq -r '.sha' "$ev" 2>/dev/null)
+  if [ "$result" != "PASS" ] || [ "$sha" != "$local_sha" ]; then
+    echo "pre-push: tester evidence is not a PASS for exactly $local_sha" >&2; exit 1
+  fi
+done
+exit 0
