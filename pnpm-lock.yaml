@@ -225,6 +225,9 @@ importers:
         specifier: 8.23.1
         version: 8.23.1
     devDependencies:
+      '@partnersync/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1

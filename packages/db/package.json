@@ -25,6 +25,7 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
+    "@partnersync/domain": "workspace:*",
     "@types/pg": "8.23.1"
   }
 }
