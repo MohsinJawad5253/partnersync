@@ -1,0 +1,25 @@
+{
+  "exempt": [
+    {
+      "table": "ps_auth.user",
+      "reason": "Better Auth global credential table (ADR 0004). Not tenant data: a person can belong to several organisations. Reachable only by the auth role; the definer role has three column privileges (id, email, name)."
+    },
+    {
+      "table": "ps_auth.session",
+      "reason": "Better Auth global credential table (ADR 0004). Reachable only by the auth role."
+    },
+    {
+      "table": "ps_auth.account",
+      "reason": "Better Auth global credential table (ADR 0004). Holds password hashes. Reachable only by the auth role."
+    },
+    {
+      "table": "ps_auth.verification",
+      "reason": "Better Auth global credential table (ADR 0004). Reachable only by the auth role."
+    },
+    {
+      "table": "ps_meta.migrations",
+      "reason": "Migration bookkeeping. No tenant data; written only by the migration role."
+    }
+  ],
+  "tenantRoot": [{ "table": "ps_app.organizations", "key": "id" }]
+}

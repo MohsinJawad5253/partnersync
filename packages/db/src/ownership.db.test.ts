@@ -29,7 +29,7 @@ beforeAll(async () => {
   fx = await createFixture();
   dir = await mkdtemp(join(tmpdir(), "ps-own-"));
   await cp(defaultMigrationsDir(), dir, { recursive: true });
-  await writeFile(join(dir, "0002_ownership_probe.sql"), PROBE);
+  await writeFile(join(dir, "0005_ownership_probe.sql"), PROBE);
   await fx.migrate(dir);
   await fx.setPasswords();
   // A fourth role with no grants of its own. It may enter the schema, so only the function revoke stops it.

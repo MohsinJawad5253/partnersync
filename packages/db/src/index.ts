@@ -9,3 +9,11 @@ export {
   validateRoles,
 } from "./migrate.js";
 export type { MigrateOptions, MigrateResult, Migration, RoleNames } from "./migrate.js";
+export {
+  checkFunctionInventory,
+  checkRlsInventory,
+  defaultAllowlistPath,
+  loadAllowlist,
+  parseAllowlist,
+} from "./inventory.js";
+export type { FunctionInventoryOptions, Queryable, RlsAllowlist } from "./inventory.js";

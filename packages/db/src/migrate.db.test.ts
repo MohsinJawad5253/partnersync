@@ -7,6 +7,12 @@ import { defaultMigrationsDir } from "./migrate.js";
 import { createFixture, oneShot, type Fixture } from "./test-support/fixture.js";
 
 const FIRST = "0001_roles_and_schemas.sql";
+const ALL = [
+  FIRST,
+  "0002_better_auth_tables.sql",
+  "0003_identity_tables.sql",
+  "0004_identity_functions.sql",
+];
 const q = pg.escapeIdentifier;
 
 let fx: Fixture;
@@ -61,8 +67,8 @@ describe("migrations as a non-superuser with CREATEROLE", () => {
     expect(migrator).toMatchObject({ rolsuper: false, rolcreaterole: true, rolbypassrls: false });
 
     const result = await fx.migrate();
-    expect(result).toEqual({ applied: [FIRST], skipped: [] });
-    expect(await recordedMigrations()).toEqual([FIRST]);
+    expect(result).toEqual({ applied: ALL, skipped: [] });
+    expect(await recordedMigrations()).toEqual(ALL);
 
     const { app, auth, definer } = fx.roles;
     expect(await roleAttributes(app)).toEqual({ ...noPower, rolcanlogin: true });
@@ -117,8 +123,8 @@ describe("migrations as a non-superuser with CREATEROLE", () => {
 
   it("on a second run applies nothing and succeeds", async () => {
     await fx.migrate();
-    expect(await fx.migrate()).toEqual({ applied: [], skipped: [FIRST] });
-    expect(await recordedMigrations()).toEqual([FIRST]);
+    expect(await fx.migrate()).toEqual({ applied: [], skipped: ALL });
+    expect(await recordedMigrations()).toEqual(ALL);
   });
 
   it("fails and names the file when an applied file changed", async () => {
@@ -131,19 +137,19 @@ describe("migrations as a non-superuser with CREATEROLE", () => {
 
   it("fails and names the file when an applied file is missing from disk", async () => {
     const dir = await copyOfMigrations();
-    await writeFile(join(dir, "0002_extra.sql"), "select 1;\n");
-    expect((await fx.migrate(dir)).applied).toEqual([FIRST, "0002_extra.sql"]);
-    await rm(join(dir, "0002_extra.sql"));
+    await writeFile(join(dir, "0005_extra.sql"), "select 1;\n");
+    expect((await fx.migrate(dir)).applied).toEqual([...ALL, "0005_extra.sql"]);
+    await rm(join(dir, "0005_extra.sql"));
     await expect(fx.migrate(dir)).rejects.toThrow(
-      "0002_extra.sql: applied earlier but the file is missing",
+      "0005_extra.sql: applied earlier but the file is missing",
     );
   });
 
   it("rolls a failing migration back completely and records nothing", async () => {
     const dir = await copyOfMigrations();
-    await writeFile(join(dir, "0002_bad.sql"), "create table ps_app.half (id int); select 1/0;\n");
-    await expect(fx.migrate(dir)).rejects.toThrow("0002_bad.sql failed");
-    expect(await recordedMigrations()).toEqual([FIRST]);
+    await writeFile(join(dir, "0005_bad.sql"), "create table ps_app.half (id int); select 1/0;\n");
+    await expect(fx.migrate(dir)).rejects.toThrow("0005_bad.sql failed");
+    expect(await recordedMigrations()).toEqual(ALL);
     const { rows } = await fx.admin("select 1 from pg_tables where tablename = 'half'");
     expect(rows).toHaveLength(0);
   });
@@ -200,8 +206,8 @@ describe("migrations as a non-superuser with CREATEROLE", () => {
     await fx.cluster(
       `grant ${q(definer)} to ${q(fx.migrator)} with admin true, inherit true, set true`,
     );
-    expect(await fx.migrate()).toEqual({ applied: [FIRST], skipped: [] });
-    expect(await fx.migrate()).toEqual({ applied: [], skipped: [FIRST] });
+    expect(await fx.migrate()).toEqual({ applied: ALL, skipped: [] });
+    expect(await fx.migrate()).toEqual({ applied: [], skipped: ALL });
     expect(await roleAttributes(app)).toEqual({ ...noPower, rolcanlogin: true });
   });
 });
