@@ -4,6 +4,9 @@
 node_modules/
 .turbo/
 dist/
+# Next.js (apps/web): build output and the file `next dev` and `next build` write
+.next/
+next-env.d.ts
 coverage/
 *.tsbuildinfo
 # secrets and private data (never commit real MOUs or credentials)
