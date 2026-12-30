@@ -415,26 +415,32 @@ describe("audit_log is append-only", () => {
     }
   });
 
-  it("refuses TRUNCATE for the owner (the migration role) with the trigger's error", async () => {
-    await expectError(oneShot(fx.migratorUrl, "truncate ps_app.audit_log"), append("TRUNCATE"));
-  });
-
-  it("changes nothing for the owner's UPDATE and DELETE: forced row security hides every row from it", async () => {
-    const update = await oneShot(fx.migratorUrl, "update ps_app.audit_log set action = 'x'");
-    const del = await oneShot(fx.migratorUrl, "delete from ps_app.audit_log");
-    expect([update.rowCount, del.rowCount]).toEqual([0, 0]);
+  it("refuses UPDATE, DELETE and TRUNCATE for the owner (the migration role) with a privilege error (0005)", async () => {
+    for (const sql of [
+      "update ps_app.audit_log set action = 'x'",
+      "delete from ps_app.audit_log",
+      "truncate ps_app.audit_log",
+    ]) {
+      await expectError(oneShot(fx.migratorUrl, sql), {
+        code: "42501",
+        message: "permission denied for table audit_log",
+      });
+    }
     expect(await adminCount("audit_log")).toBe(2);
+    expect(await adminCount("audit_log", "action = 'x'")).toBe(0);
   });
 
-  it("still raises for the owner's UPDATE and DELETE when the owner switches forced row security off", async () => {
+  it("still stops an owner who grants the privileges back to itself and switches forced row security off: the triggers fire", async () => {
     for (const [sql, command] of [
       ["update ps_app.audit_log set action = 'x'", "UPDATE"],
       ["delete from ps_app.audit_log", "DELETE"],
+      ["truncate ps_app.audit_log", "TRUNCATE"],
     ] as const) {
       const client = new pg.Client({ connectionString: fx.migratorUrl });
       await client.connect();
       try {
         await client.query("begin");
+        await client.query("grant update, delete, truncate on ps_app.audit_log to current_user");
         await client.query("alter table ps_app.audit_log no force row level security");
         await expectError(client.query(sql), append(command));
       } finally {
@@ -446,6 +452,23 @@ describe("audit_log is append-only", () => {
       "select relforcerowsecurity as forced from pg_class where oid = 'ps_app.audit_log'::regclass",
     );
     expect(rows[0]?.forced).toBe(true);
+    expect(await adminCount("audit_log")).toBe(2);
+  });
+
+  it("with the privileges granted back, forced row security alone hides every row from the owner: 0 rows, no error", async () => {
+    const client = new pg.Client({ connectionString: fx.migratorUrl });
+    await client.connect();
+    try {
+      await client.query("begin");
+      await client.query("grant update, delete on ps_app.audit_log to current_user");
+      const update = await client.query("update ps_app.audit_log set action = 'x'");
+      const del = await client.query("delete from ps_app.audit_log");
+      expect([update.rowCount, del.rowCount]).toEqual([0, 0]);
+    } finally {
+      await client.query("rollback").catch(() => undefined);
+      await client.end();
+    }
+    expect(await adminCount("audit_log")).toBe(2);
   });
 
   it("refuses UPDATE, DELETE and TRUNCATE for a superuser, which row security does not hide anything from", async () => {
@@ -456,14 +479,21 @@ describe("audit_log is append-only", () => {
     expect(await adminCount("audit_log", "action = 'x'")).toBe(0);
   });
 
-  it("holds no UPDATE, DELETE or TRUNCATE privilege for PUBLIC or any product role", async () => {
+  it("holds no UPDATE, DELETE or TRUNCATE privilege for anyone: PUBLIC, the product roles and the owner (0005)", async () => {
     const { rows } = await fx.admin<{ grantee: string; priv: string }>(
       `select case a.grantee when 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end as grantee,
               a.privilege_type as priv
        from pg_class c, aclexplode(c.relacl) a
        where c.oid = 'ps_app.audit_log'::regclass and a.privilege_type in ('UPDATE', 'DELETE', 'TRUNCATE')`,
     );
-    expect(rows.filter((r) => r.grantee !== fx.migrator)).toEqual([]);
+    expect(rows).toEqual([]);
+    for (const role of [fx.migrator, ...Object.values(fx.roles)]) {
+      const { rows: has } = await fx.admin<{ ok: boolean }>(
+        "select has_table_privilege($1, 'ps_app.audit_log', 'UPDATE, DELETE, TRUNCATE') as ok",
+        [role],
+      );
+      expect(has).toEqual([{ ok: false }]);
+    }
   });
 });
 
@@ -489,7 +519,6 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
       `${definer} ps_app.memberships SELECT`,
       `${definer} ps_app.memberships INSERT`,
       `${definer} ps_app.invitations SELECT`,
-      `${definer} ps_app.invitations UPDATE`,
       `${definer} ps_app.audit_log INSERT`,
       ...["user", "session", "account", "verification"].flatMap((t) =>
         ["SELECT", "INSERT", "UPDATE", "DELETE"].map((p) => `${auth} ps_auth.${t} ${p}`),
@@ -542,6 +571,77 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
     );
     expect(tableWide.rows).toHaveLength(4);
     expect(tableWide.rows.every((r) => !r.ok)).toBe(true);
+  });
+
+  it("gives the definer UPDATE on ps_app.invitations only on accepted_at and accepted_by_user_id (0005)", async () => {
+    const { definer } = fx.roles;
+    const table = await fx.admin<{ privilege_type: string }>(
+      `select privilege_type from information_schema.role_table_grants
+       where grantee = $1 and table_schema = 'ps_app' and table_name = 'invitations' order by 1`,
+      [definer],
+    );
+    // No table-level UPDATE: only SELECT is listed there.
+    expect(table.rows).toEqual([{ privilege_type: "SELECT" }]);
+    const hasTable = await fx.admin<{ ok: boolean }>(
+      `select has_table_privilege($1, 'ps_app.invitations', 'UPDATE') as ok`,
+      [definer],
+    );
+    expect(hasTable.rows).toEqual([{ ok: false }]);
+
+    const cols = await fx.admin<{ column_name: string; privilege_type: string }>(
+      `select column_name, privilege_type from information_schema.column_privileges
+       where grantee = $1 and table_schema = 'ps_app' and table_name = 'invitations'
+         and privilege_type = 'UPDATE' order by 1`,
+      [definer],
+    );
+    expect(cols.rows).toEqual([
+      { column_name: "accepted_at", privilege_type: "UPDATE" },
+      { column_name: "accepted_by_user_id", privilege_type: "UPDATE" },
+    ]);
+
+    // Asked the other way round: every column, every write privilege.
+    const all = await fx.admin<{ c: string; priv: string; ok: boolean }>(
+      `select a.attname as c, p.priv, has_column_privilege($1, a.attrelid, a.attname, p.priv) as ok
+       from pg_attribute a cross join (values ('UPDATE'), ('INSERT'), ('REFERENCES')) p(priv)
+       where a.attrelid = 'ps_app.invitations'::regclass and a.attnum > 0 and not a.attisdropped`,
+      [definer],
+    );
+    expect(
+      all.rows
+        .filter((r) => r.ok)
+        .map((r) => `${r.c}:${r.priv}`)
+        .sort(),
+    ).toEqual(["accepted_at:UPDATE", "accepted_by_user_id:UPDATE"]);
+  });
+
+  it("lets the definer lock a row FOR UPDATE and set the two columns, and refuses any other column (SQLSTATE 42501)", async () => {
+    const client = new pg.Client({ connectionString: fx.migratorUrl });
+    await client.connect();
+    try {
+      await client.query("begin");
+      await client.query(`set local role ${q(fx.roles.definer)}`);
+      const locked = await client.query(
+        "select id from ps_app.invitations where id = $1 for update",
+        [w.inviteA.id],
+      );
+      expect(locked.rowCount).toBe(1);
+      const ok = await client.query(
+        "update ps_app.invitations set accepted_at = now(), accepted_by_user_id = 'user2' where id = $1",
+        [w.inviteA.id],
+      );
+      expect(ok.rowCount).toBe(1);
+      await client.query("savepoint s");
+      for (const column of ["expires_at = now()", "role = 'admin'", "revoked_at = now()"]) {
+        await expectError(
+          client.query(`update ps_app.invitations set ${column} where id = $1`, [w.inviteA.id]),
+          { code: "42501", message: "permission denied for table invitations" },
+        );
+        await client.query("rollback to savepoint s");
+      }
+    } finally {
+      await client.query("rollback").catch(() => undefined);
+      await client.end();
+    }
   });
 
   it("has exactly one policy per command and role, and none for ALL", async () => {
