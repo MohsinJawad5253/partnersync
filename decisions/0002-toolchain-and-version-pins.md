@@ -1,6 +1,6 @@
 # 0002 Toolchain and version pins
 
-- Status: proposed
+- Status: accepted (by the owner on 2026-12-30)
 - Date: 2026-12-29
 
 ## Context

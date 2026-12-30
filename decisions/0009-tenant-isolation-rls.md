@@ -1,6 +1,6 @@
 # 0009 Tenant isolation with row-level security
 
-- Status: proposed
+- Status: proposed, held by the owner on 2026-12-30 until the hosted Supabase proof passes
 - Date: 2026-12-29
 
 ## Context

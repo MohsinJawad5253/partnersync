@@ -1,6 +1,6 @@
 # 0006 LLM and embeddings, rate limits and data retention
 
-- Status: proposed
+- Status: accepted (by the owner on 2026-12-30)
 - Date: 2026-12-29
 
 ## Context

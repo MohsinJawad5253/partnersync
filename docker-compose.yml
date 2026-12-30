@@ -2,7 +2,7 @@
 # Ports are bound to 127.0.0.1 only.
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres-dev-only
@@ -16,7 +16,7 @@ services:
       retries: 20
   s3:
     # S3-compatible store standing in for Supabase Storage. MinIO no longer publishes images, see ADR 0021.
-    image: chrislusf/seaweedfs:latest
+    image: chrislusf/seaweedfs:latest@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     command: server -s3 -s3.config=/etc/seaweedfs/s3.json -dir=/data
     ports: ["127.0.0.1:8333:8333"]
     volumes: ["s3data:/data", "./docker/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro"]
@@ -26,7 +26,7 @@ services:
       timeout: 3s
       retries: 20
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:latest@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]

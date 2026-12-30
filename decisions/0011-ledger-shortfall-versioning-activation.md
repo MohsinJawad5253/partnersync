@@ -1,6 +1,6 @@
 # 0011 Ledger, shortfall, MOU versions and activation
 
-- Status: proposed (shortfall rules and worked examples need the owner's approval before Phase 4)
+- Status: proposed, held by the owner on 2026-12-30 until the owner approves the worked examples (before Phase 4)
 - Date: 2026-12-29
 
 ## Context

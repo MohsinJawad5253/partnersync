@@ -16,6 +16,7 @@ export default tseslint.config(
         AbortSignal: "readonly",
         URL: "readonly",
         setTimeout: "readonly",
+        clearTimeout: "readonly",
       },
     },
   },

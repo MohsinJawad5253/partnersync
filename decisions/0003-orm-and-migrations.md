@@ -1,6 +1,6 @@
 # 0003 ORM and migrations
 
-- Status: proposed
+- Status: accepted (by the owner on 2026-12-30)
 - Date: 2026-12-29
 
 ## Context

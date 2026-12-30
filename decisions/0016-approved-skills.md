@@ -1,6 +1,6 @@
 # 0016 Agent skills
 
-- Status: proposed (the install decision below is the owner's; the ADR is accepted with the rest). Three skills installed from reviewed, pinned local copies; the others are not installed.
+- Status: accepted (by the owner on 2026-12-30). Three skills installed from reviewed, pinned local copies; the others are not installed.
 - Date: 2026-12-29
 
 ## Context
