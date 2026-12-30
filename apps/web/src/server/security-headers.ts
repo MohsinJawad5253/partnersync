@@ -4,8 +4,10 @@
 // proxy file (src/proxy.ts) makes a fresh nonce per request and puts the policy on the REQUEST headers too, so Next.js
 // finds the nonce and attaches it to its own scripts and styles. All pages are rendered dynamically for that reason.
 //
-// Policy: nothing from anywhere else (`default-src 'none'`), scripts only with the nonce (`'strict-dynamic'` lets those
-// scripts load their own chunks), styles from this origin plus Next's nonce'd inline ones, images from this origin or
+// Policy: nothing from anywhere else (`default-src 'none'`), scripts only from this origin's own files or with the nonce
+// (no `'strict-dynamic'`: the browser suite showed that with it Chromium also runs an inline script that a running script
+// creates without a nonce, which the owner's requirement forbids; this origin's own chunk files are covered by `'self'`),
+// styles from this origin plus Next's nonce'd inline ones, images from this origin or
 // `data:`, `connect-src 'self'` (the same-origin proxy is the only thing the page can call), no framing, no `<base>`,
 // forms only to this origin, no plugins. No third-party scripts, fonts, analytics or CDN assets exist or are allowed.
 import { randomBytes } from "node:crypto";
@@ -26,7 +28,7 @@ export function generateNonce(): string {
 export function buildCsp({ nonce, dev, upgradeInsecure }: PageHeaderOptions): string {
   const directives = [
     "default-src 'none'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'nonce-${nonce}'${dev ? " 'unsafe-eval'" : ""}`,
     dev ? "style-src 'self' 'unsafe-inline'" : `style-src 'self' 'nonce-${nonce}'`,
     "img-src 'self' data:",
     "connect-src 'self'",

@@ -25,9 +25,10 @@ describe("generateNonce", () => {
 describe("buildCsp", () => {
   const production = buildCsp({ nonce: "NONCE", dev: false, upgradeInsecure: true });
 
-  it("allows nothing by default and scripts only with the nonce (strict-dynamic)", () => {
+  it("allows nothing by default and scripts only from this origin or with the nonce (no strict-dynamic)", () => {
     expect(directive(production, "default-src")).toBe("'none'");
-    expect(directive(production, "script-src")).toBe("'self' 'nonce-NONCE' 'strict-dynamic'");
+    expect(directive(production, "script-src")).toBe("'self' 'nonce-NONCE'");
+    expect(production).not.toContain("strict-dynamic");
     expect(production).not.toContain("unsafe-inline");
     expect(production).not.toContain("unsafe-eval");
   });
