@@ -257,14 +257,14 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-05 `apps/api` skeleton
 
-- Status: todo
+- Status: testing (built on a7f2c59: `apps/api`, `packages/contracts`, config, logger with redaction, request id, error shape, declared routes with a coverage test, CSRF by Origin, in-memory rate limiter, OpenAPI; tester not yet run on the final commit)
 - Description: Express 5, typed config, Zod validation, OpenAPI from the same schemas, request id, error shape, a logger that redacts tokens, cookies and emails.
 - Acceptance: health route, 404 and error tests, a log-scan test that no token string appears.
 - Depends on: P1-02
 
 ### P1-06 Auth integration
 
-- Status: todo
+- Status: testing (built on 14869ec: Better Auth 1.7.32 with the ADR 0004 conditions asserted by tests, five HTTP auth endpoints behind a deny-by-default gate, invitation-gated sign-up with a masked-email comparison, bootstrap script, password change revokes all sessions; tester not yet run on the final commit)
 - Description: Better Auth mounted before body parsing; cookie or bearer sessions, 7 days sliding; all sessions revoked on password change; explicit CSRF and `trustedOrigins`; rate limits on sign-in; failed sign-ins logged without emails, passwords or tokens. On hosted, sign-up requires a valid invitation, enforced on the server.
 - Acceptance: sign-up (open locally, invitation-gated on hosted, tested both ways), sign-in, sign-out, bearer revoke, expired session, wrong password (generic error), rate-limit tests.
   - ADR 0004 conditions: a configuration test fails if `bearer({ requireSignature: true })`, `verification.storeIdentifier: "hashed"`, `database.transaction: true`, cookie cache off or an unset `advanced.backgroundTasks.handler` change. The auth secret must be at least 32 random bytes or the application refuses to start, and it is never read from the database or the repository.
@@ -275,7 +275,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-07 Organizations and members
 
-- Status: todo
+- Status: testing (built on 218dffe with migration 0006: six routes, race-safe last-Admin guard, invitations of a removed or demoted Admin revoked with audit rows; tester not yet run on the final commit)
 - Description: endpoints for me, my organizations, list members, change role and remove member. The organization comes from the request header only (no switch endpoint; switching is a client action).
 - Acceptance: another organization's ids return 404; removal and role changes take effect on the next request; two simultaneous requests cannot remove or demote the last two Admins (concurrency test).
   - Removing or demoting an Admin revokes the pending invitations that person created, in the same transaction, with audit rows. Tested.
@@ -284,7 +284,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-08 Invitations
 
-- Status: todo
+- Status: testing (built on 051ff00, no migration: create, list, revoke, preview, accept; `already_accepted` re-checks the membership; full flow test over HTTP; tester not yet run on the final commit)
 - Description: an Admin creates, lists and revokes invitations. Token is 256-bit random, only its hash is stored, single use, 7-day expiry, shown once. Preview masks the invited email. Preview and accept are rate-limited.
 - Acceptance: expired, reused, revoked, wrong-email (case-insensitive) and already-member cases; two simultaneous accepts of one invitation (one wins); token never logged; the "emails are not verified, the link is the proof" limit is documented. The sign-up hook only checks that the invitation is valid and matches the email; `accept_invitation` consumes it. Test: sign-up succeeds, acceptance fails (for example the invitation was revoked in between), and the person can sign in and retry.
   - `already_accepted` never grants access by itself: someone who was removed from an organization and reopens an old link must still get 404 for that organization (the API checks the current membership with `get_membership`). Tested.
@@ -292,7 +292,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-09 Admin reset links (no email)
 
-- Status: todo
+- Status: testing (built on 9e47ab2 with migration 0007: create and use routes, token bound by hash, claim + audit + reset in one transaction, cancellation when the person joins another organisation; tester not yet run on the final commit)
 - Description: an Admin requests a reset for a member who belongs to no other organization. Prefer returning the link once in the response and storing only metadata. If the token must be stored, the task explains why and where the encryption key lives.
 - Acceptance: the single-organization rule is rechecked when the link is used; open links are cancelled when the person joins another organization; the public reset route never creates a usable link; a refusal does not reveal that the person belongs to another organization; every link created is audited; no token in logs or audit.
 - ADR 0004 conditions: our own reset page and endpoint do these rechecks; the token never reaches server logs or Referer headers (no-referrer on the page; tested).
@@ -301,7 +301,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-10 Audit log
 
-- Status: todo
+- Status: testing (built on c3d17a7: `writeAudit` helper with a closed catalogue and personal-data checks, `GET /v1/audit-log` with cursor paging; tester not yet run on the final commit)
 - Description: append-only (UPDATE and DELETE revoked, a raising trigger, a statement trigger for TRUNCATE). Before and after values for non-personal fields only (ADR 0015). Records membership, role, invitation and reset-link events.
 - Acceptance: update, delete and truncate fail. The table and its triggers are created in P1-03; this task adds the read endpoint and event coverage for roles, invitations and reset links.
 - Depends on: P1-03
