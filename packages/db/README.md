@@ -19,10 +19,20 @@ node tools/db-dev/setup.mjs           # migrator role, product roles and passwor
 pnpm --filter @partnersync/db build
 LOCAL_MIGRATOR_DATABASE_URL=postgres://partnersync_migrator:migrator-dev-only@127.0.0.1:54322/partnersync \
   node packages/db/dist/cli.js        # prints the applied and skipped files, never the URL; run it twice
-pnpm test:db                          # database tests: migrations, ownership, wrapper, pooler
+pnpm test:db                          # database tests: migrations, identity schema and functions, introspection, pooler
+node tools/db-dev/local-grants.mjs    # local development only, after the migrations: see "Identity schema" below
 ```
 
-`tools/db-dev/setup.mjs` reads `LOCAL_ADMIN_DATABASE_URL` (a superuser, local only) and refuses a host that is not this machine. All passwords it sets are throwaway development values.
+`tools/db-dev/setup.mjs` and `tools/db-dev/local-grants.mjs` read `LOCAL_ADMIN_DATABASE_URL` (a superuser, local only) and refuses a host that is not this machine. All passwords it sets are throwaway development values.
+
+## Identity schema (P1-03, ADR 0024)
+
+Migrations `0002` to `0004` hold the Better Auth tables (`ps_auth`), the identity tables with row-level security (`ps_app`) and the `ps_identity` functions. Every function is `SECURITY DEFINER`, owned by `partnersync_definer`, has a fixed `search_path` and no PUBLIC execute. The full list, with inputs, results, who may execute each one and the tables it touches, is in `decisions/0024-identity-data-model.md`:
+
+- `list_my_memberships(user)`, `get_membership(user, organization)`, `list_org_members(user, organization)`, `preview_invitation(token_hash)`, `accept_invitation(token_hash, user)`: executable by the app role.
+- `create_organization(user, name)`: executable by the migration role only (the bootstrap script). `tools/db-dev/local-grants.mjs` also grants it to the app role on a local database so that development is easy. Hosted never runs that script.
+
+`rls-allowlist.json` lists the tables that are not tenant tables (Better Auth and the migration table, each with a reason) and the tenant root. Changing it needs the owner's review. `src/inventory.ts` holds the checks that CI runs through `pnpm test:db`: every table has row security enabled, forced and a policy (or is listed), and every `ps_identity` function is `SECURITY DEFINER`, owned by the definer, with a fixed `search_path` and no PUBLIC execute; the definer cannot log in and has no table-level privilege in `ps_auth`; the app role has no privilege there at all.
 
 ## Tests
 

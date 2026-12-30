@@ -29,7 +29,9 @@ export function parseAllowlist(text: string): RlsAllowlist {
   const fail = (why: string): never => {
     throw new Error(`rls-allowlist.json: ${why}`);
   };
-  if (typeof data !== "object" || data === null) return fail("must be an object");
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    return fail("must be an object");
+  }
   const record = data as Record<string, unknown>;
   const keys = Object.keys(record).sort().join(",");
   if (keys !== "exempt,tenantRoot") return fail('must have exactly "exempt" and "tenantRoot"');
