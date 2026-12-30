@@ -4,17 +4,13 @@ Date: 2026-12-30. Throwaway spike; the code is in this folder, the numbers below
 
 ## Status of the six acceptance items
 
-The spike could not complete item 6, and therefore not the PgBouncer part of the others, because the PgBouncer container could not reach Postgres. This is an environment problem, not a Better Auth result.
+Result: items 1 to 6 all PASS through PgBouncer. `node run.mjs` exited 0 on two runs in a row from a clean state (the main session ran them after fixing the container; the builder's own runs were in the `SPIKE_DIRECT=1` development mode).
 
-- `node run.mjs` (the real run, through PgBouncer) stops before any item is tried and exits with code 2:
-  `PgBouncer on 127.0.0.1:6432 answers but cannot serve a connection: server login has been failing, cached error: server DNS lookup failed (server_login_retry)`.
-  I retried at the start and again after each stage of the work, with the same result every time. The container `ps-spike-pgbouncer` is listening, but PgBouncer cannot resolve `host.docker.internal`, the host in its `DATABASE_URL`. I was told not to run docker commands, so I could not inspect or restart it.
-- To test everything else I added `SPIKE_DIRECT=1` (development switch, pooled connections go straight to Postgres on 54322). In that mode, run several times in a row from a clean state:
-  items 1 to 4 PASS, item 5 PASS on the grants and role checks (but not through PgBouncer), item 6 FAIL by design (the run prints that it was not through PgBouncer, 12 client connections used 12 backend connections).
-  Everything in section "Findings" below was measured in this direct mode. Where a result could depend on the pooler it is marked.
-- Not yet proven because the pooler is unreachable: the multiplexing check (12 clients, at most 5 backends), the control that a named prepared statement fails through this PgBouncer, and every item through port 6432. The code for these is written and runs up to that point, but the pooled branch has not executed once. Treat item 6 as untested, not as passed or failed.
-
-Suggested fix for the owner (unverified, needs docker): recreate the container with a reachable host, for example `--add-host host.docker.internal:host-gateway`, or put the container on the Compose network and use the Postgres service name or its IP in `DATABASE_URL`. Then run `node run.mjs` twice.
+- PgBouncer 1.26.2 (image `edoburu/pgbouncer` pinned by digest, transaction mode, `max_prepared_statements = 0`).
+- Environment problem found and fixed on the first attempt: with `host.docker.internal` in `DATABASE_URL` PgBouncer printed `server DNS lookup failed` (inside the container the name resolves only to an IPv6 address). The container now joins the Compose network `partnersync_default` and uses the service name `postgres:5432`. The README has the exact command.
+- Through PgBouncer: 12 client connections used 4 backend connections (pool size 5); a named prepared statement fails (`26000 prepared statement does not exist`) while Better Auth issued 0 named statements in 233; the tenant role gets permission denied on every `ps_auth` table through port 6432; the log scan saw 309 lines, 0 with a token, and the canary self-test works.
+- Not scanned for tokens: the PgBouncer container log and the Postgres server log. Not tested: pool sizing under load, a cold start of PgBouncer after `DROP DATABASE ... WITH (FORCE)` in a long-lived setup.
+- Findings a to h below were first measured in direct mode by the builder; the run through PgBouncer repeated the same checks and printed the same results for a to g.
 
 ## Findings (a to h)
 
@@ -63,11 +59,11 @@ Counted from the statement texts of the Better Auth pools (parameter values are 
 
 - `select ... from ps_auth."user" ...` style reads, `insert into`, `update`, `delete from`, plus `begin`, `commit`, `rollback`.
 - Transactions: only when `database.transaction: true` is set. In the object form `{ dialect, type, schemaName }` the default is off (`@better-auth/kysely-adapter` `createKyselyAdapter`: `transaction: db.transaction`, undefined). Observed with it on: `begin` 12, `commit` 11, `rollback` 1 on the main instance over the flows (the rollback is the refused duplicate sign-up or a refused reset, not tested which). Observed with it off: zero `begin`. A plain `new Pool()` passed as `database` gets transactions on, but then `schemaName` is not available. So set `transaction: true` explicitly.
-- Named prepared statements: none (0 out of 233). `pg` only uses the unnamed extended protocol for parameterised queries, which PgBouncer supports in transaction mode. This is the part the unreachable PgBouncer was meant to confirm end to end.
+- Named prepared statements: none (0 out of 233). `pg` only uses the unnamed extended protocol for parameterised queries, which PgBouncer supports in transaction mode. Confirmed end to end through PgBouncer: 233 statements, 0 named, and a deliberate named statement fails there.
 - No `SET`, `set_config`, advisory locks, `LISTEN`/`NOTIFY` or savepoints appear.
 - First use of each instance runs two read-only catalog queries as the Better Auth role: `SELECT pg_catalog.current_schemas(true)::text[]` and one `pg_namespace`/`pg_class`/`pg_attribute` introspection (`ns.nspname` ...). This is the runtime schema validation (`context/create-context.mjs:232`, `api/index.mjs` `onRequest`). It needed no extra grant and no CREATE right, so nothing had to be disabled. (`advanced.database.validateSchema: false` would turn it off; not needed.)
 - Better Auth logged 6 lines at debug level in the whole run, none with a token. Warn lines: "Invalid password" for the two wrong-password sign-ins.
-- Pool sizing note (not tested through PgBouncer): a transaction holds one server connection for its duration. Keep the Better Auth pool `max` at or below PgBouncer's pool size and below its `max_client_conn` so queued work cannot starve a transaction.
+- Pool sizing note (not load-tested): a transaction holds one server connection for its duration. Keep the Better Auth pool `max` at or below PgBouncer's pool size and below its `max_client_conn` so queued work cannot starve a transaction.
 
 ### g. Versions, licence, Node
 
@@ -86,6 +82,14 @@ Works: `pnpm exec auth generate --config auth.config.mjs --output sql/001_better
 
 ## What this means for ADR 0004 (owner decides)
 
-Nothing found so far breaks the ADR: credentials, sessions, bearer revocation, callback capture and the non-owner role all work. Open: the pooled run. If PgBouncer works once fixed and the control and multiplexing checks pass, the ADR conditions are met. If they cannot be met, the options the task lists are the auth pool on the session pooler, Supabase Auth on the free plan, or our own implementation; none is started.
+All six acceptance items pass, so the ADR's conditions are met: credentials, sessions, bearer revocation, reset-link capture in the same request and the non-owner role all work through a transaction-mode pooler with no named prepared statements.
 
-Recommended config to carry into P1-04 and P1-09 if accepted: `database: { dialect, type: "postgres", schemaName: "ps_auth", transaction: true }`, `bearer({ requireSignature: true })`, `verification.storeIdentifier: "hashed"`, `disabledPaths` for `/request-password-reset` and `/reset-password`, sign-up gated in `databaseHooks.user.create.before`, no `session.cookieCache`, no `backgroundTasks.handler`, telemetry off, `revokeSessionsOnPasswordReset: true`, session `expiresIn` 7 days with `updateAge` 1 day.
+Risks to carry into the design (the first two need a decision in P1-06 and P1-09):
+
+- The session token is stored in plain text in `ps_auth.session`. Read access to that table is session theft unless `bearer({ requireSignature: true })` is on (tested: the raw database value is then rejected). Cookie sessions are signed too, but this was not tested here.
+- The public reset route creates a usable link for anyone who knows an email unless it is disabled. Disabling it works, but `GET /reset-password/:token` cannot be disabled by path and answers 302.
+- Sign-up gating validates the invitation in a hook but cannot consume it atomically (inferred, not tested). P1-08 must consume it in our own database function.
+- `transaction: true` is off by default for the dialect form of `database` and must be set.
+- Hosted behaviour is unproven: this was run on the local twin only. P1-13 checks it on the real poolers.
+
+Recommended config to carry into P1-06 and P1-09: `database: { dialect, type: "postgres", schemaName: "ps_auth", transaction: true }`, `bearer({ requireSignature: true })`, `verification.storeIdentifier: "hashed"`, `disabledPaths` for `/request-password-reset` and `/reset-password`, sign-up gated in `databaseHooks.user.create.before`, no `session.cookieCache`, no `backgroundTasks.handler`, `revokeSessionsOnPasswordReset: true`. Session lifetime of 7 days sliding (`expiresIn`, `updateAge`) and telemetry off were not tested in the spike.

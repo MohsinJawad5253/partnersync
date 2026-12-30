@@ -9,8 +9,8 @@ THROWAWAY CODE. It exists to prove or disprove ADR 0004 (task P1-01). It is outs
 - PgBouncer 1.26.2 on `127.0.0.1:6432`, transaction mode, `max_prepared_statements = 0` (so a named prepared statement would fail). Image `edoburu/pgbouncer`, pinned by digest, multi-arch (linux/arm64 and linux/amd64, checked with `docker buildx imagetools inspect`):
 
 ```sh
-docker run -d --name ps-spike-pgbouncer -p 127.0.0.1:6432:5432 \
-  -e DATABASE_URL='postgres://pgbouncer_auth:pgb-auth-dev-only@host.docker.internal:54322/spike_auth' \
+docker run -d --name ps-spike-pgbouncer --network partnersync_default -p 127.0.0.1:6432:5432 \
+  -e DATABASE_URL='postgres://pgbouncer_auth:pgb-auth-dev-only@postgres:5432/spike_auth' \
   -e AUTH_TYPE=scram-sha-256 -e AUTH_USER=pgbouncer_auth \
   -e AUTH_QUERY='SELECT usename, passwd FROM public.pgbouncer_get_auth($1)' \
   -e POOL_MODE=transaction -e MAX_PREPARED_STATEMENTS=0 \
@@ -18,7 +18,7 @@ docker run -d --name ps-spike-pgbouncer -p 127.0.0.1:6432:5432 \
   edoburu/pgbouncer@sha256:60da975e9d47dd4785df5f855ee803dd54a185cc9509a6c81497b18756cabc08
 ```
 
-The container must be able to reach Postgres at the host and port in `DATABASE_URL`. If the run prints `server DNS lookup failed` the container cannot resolve `host.docker.internal`; see `FINDINGS.md`.
+The container joins the Compose network `partnersync_default` and reaches Postgres by its service name `postgres` on port 5432. `host.docker.internal` does not work here: inside the container it resolves only to an IPv6 address and PgBouncer prints `server DNS lookup failed` (found during the first run, see `FINDINGS.md`).
 
 ## Run
 

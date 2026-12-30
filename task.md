@@ -200,7 +200,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-01 Auth and RLS spike (ADR 0004)
 
-- Status: building (spike written, findings a to h in `spikes/auth-rls/FINDINGS.md`; items 1 to 5 pass with direct connections; item 6 and the pooled runs are not yet proven because the PgBouncer container cannot resolve its Postgres host, an environment problem for the owner)
+- Status: testing (builder commit a9a31fd plus the main session's PgBouncer fix; items 1 to 6 PASS through PgBouncer on two runs in a row; the tester has not run yet)
 - Description: throwaway code in `spikes/auth-rls/`, never imported by `apps/` or `packages/`. Time limit: one working day, hard stop at 6 hours of work. Choose the PgBouncer image here, pinned by digest, because the spike needs it.
 - Acceptance (pass only if all hold):
   1. Better Auth runs as a role `partnersync_auth` with no CREATE right, in schema `ps_auth`, from reviewed SQL (output of `generate`), not from its own migrate step.
@@ -215,6 +215,8 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Tests: the acceptance list is the test (a script in the spike folder); evidence is the redacted output.
 - Risks: young library, no pooler guidance in its docs, tokens stored in plain text.
 - ADR: 0004 (accepted or superseded at P1-14)
+- PgBouncer image (chosen here): `edoburu/pgbouncer@sha256:60da975e9d47dd4785df5f855ee803dd54a185cc9509a6c81497b18756cabc08`, PgBouncer 1.26.2, linux/arm64 and linux/amd64 (checked with `docker buildx imagetools inspect`). The PgBouncer project publishes no image (pgbouncer.org downloads page, read 2026-12-30) and the free Bitnami image is gone (Docker Hub page). Third-party image, MIT repository licence; the digest pin is the control (ADR 0021). Runs as the `postgres` user in the container (Dockerfile; not checked at runtime). On the Compose network it must reach Postgres as `postgres:5432`; `host.docker.internal` failed.
+- Evidence: `node run.mjs` in `spikes/auth-rls/` printed PASS for items 1 to 6 and exited 0, twice in a row from a clean state (main session, 2026-12-30). Findings a to h are in `spikes/auth-rls/FINDINGS.md` (plain-text session token, `requireSignature`, hashed reset token, `disabledPaths`, invitation hook, token returned in the same request, no named statements, install and CLI notes).
 
 ### P1-02 Database foundation: roles, migrations, driver wrapper, pooler twin
 
