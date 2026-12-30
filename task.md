@@ -220,7 +220,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-02 Database foundation: roles, migrations, driver wrapper, pooler twin
 
-- Status: todo
+- Status: testing (built; unit tests, `pnpm test:db` and `pnpm check` pass locally; the tester must check the exact SHA)
 - Description: roles (migration, `partnersync_auth`, `partnersync_app`, non-login `partnersync_definer`), `packages/db` with hand-written SQL migrations, the only `pg` import, a `withOrg` transaction helper, PgBouncer in Compose (image from P1-01, pinned by digest).
 - Acceptance: migrations run locally and in CI as a non-superuser role with CREATEROLE, to match Supabase; tests cover role creation, SET ROLE, function ownership and a second run on an existing database; `pnpm check` and the RLS proof still pass; a named statement fails through the pooler twin and our wrapper never sends one.
   - The pinned PgBouncer image is used for local and CI only, never hosted (Supabase has its own pooler).
@@ -228,6 +228,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
   - Database tests live in `*.db.test.ts` files, run with `pnpm test:db` and in the CI `database` job. `pnpm check` stays free of Docker.
 - Depends on: P1-01 pass
 - Risks: image trust, extra CI minutes, CI change is untested until the pull request runs (the pooler start in the workflow is unverified until then).
+- Built: `packages/db` (wrapper, migration runner, CLI, `0001_roles_and_schemas.sql`), `tools/db-dev/setup.mjs`, `test:db` wiring, ESLint rules for `pg` and `.prepare()` with `tools/lint-rules.test.mjs`. Observed SQLSTATEs through the pooler twin: named statement on another backend `26000`; wrong password through PgBouncer `08P01` ("SASL authentication failed", Postgres direct gives `28P01`).
 
 ### P1-03 Identity schema, RLS and functions
 
