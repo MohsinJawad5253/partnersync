@@ -200,7 +200,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-01 Auth and RLS spike (ADR 0004)
 
-- Status: todo
+- Status: building (spike written, findings a to h in `spikes/auth-rls/FINDINGS.md`; items 1 to 5 pass with direct connections; item 6 and the pooled runs are not yet proven because the PgBouncer container cannot resolve its Postgres host, an environment problem for the owner)
 - Description: throwaway code in `spikes/auth-rls/`, never imported by `apps/` or `packages/`. Time limit: one working day, hard stop at 6 hours of work. Choose the PgBouncer image here, pinned by digest, because the spike needs it.
 - Acceptance (pass only if all hold):
   1. Better Auth runs as a role `partnersync_auth` with no CREATE right, in schema `ps_auth`, from reviewed SQL (output of `generate`), not from its own migrate step.

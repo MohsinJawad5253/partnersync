@@ -1,0 +1,19 @@
+{
+  "name": "partnersync-spike-auth-rls",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway spike for P1-01. Never imported from apps/ or packages/.",
+  "scripts": {
+    "spike": "node run.mjs",
+    "cleanup": "node run.mjs --cleanup"
+  },
+  "dependencies": {
+    "better-auth": "1.7.32",
+    "express": "5.3.0",
+    "kysely": "0.29.10",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "auth": "1.7.32"
+  }
+}
