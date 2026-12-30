@@ -13,7 +13,7 @@
 //   - PROVISIONAL: the mou, funder, project, finance, obligation, alert, dashboard, report, search and privacy
 //     actions. They are shown to the owner again in the phase that builds them.
 //
-// Rules that go with the matrix (the API enforces them in the phase that builds each feature):
+// Rules that go with the matrix (the API must enforce them in the phase that builds each feature):
 //   (a) A viewer may see the terms written in an MOU, including agreed amounts, but not invoices, payments,
 //       balances or write-offs. Dashboards, reports, alerts and search must filter by finance.view on the server.
 //       A page permission such as dashboard.view alone never grants finance data.
@@ -22,7 +22,7 @@
 //   (c) One admin may do both approvals. This is an accepted limit for small teams; the audit log records who did
 //       each.
 //
-// The API enforces this matrix on every route. Row-level security (ADR 0009) is a separate, second check.
+// From pull request B on, the API must enforce this matrix on every route. Row-level security (ADR 0009) is a separate, second check.
 
 export const ROLES = Object.freeze(["admin", "program_manager", "finance", "viewer"] as const);
 export type Role = (typeof ROLES)[number];

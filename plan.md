@@ -189,7 +189,7 @@ Worked examples (installments I1 ₹5,00,000, I2 ₹3,00,000, I3 ₹2,00,000; to
 - Admin: everything, including members, audit log, write-offs, extend or close decision.
 - Program Manager: upload, review and approve non-financial fields, obligations, acknowledge recommendations.
 - Finance: invoices, payments, reversals with reason, approve financial fields, exports.
-- Viewer: read dashboard, MOUs, reports, exports. No audit log.
+- Viewer: read dashboard, MOUs and reports. No exports, no audit log, no finance data (invoices, payments, balances, write-offs). See `docs/permission-matrix.md`.
 - Everyone can ask cited questions about what they can read.
 - Mobile token auth is proven through API tests in Phase 1 (bearer token, refresh, revoke).
 

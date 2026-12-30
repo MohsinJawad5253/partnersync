@@ -232,10 +232,10 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-03 Identity schema, RLS and functions
 
-- Status: testing (built on 3acaa9a, 2165ea4 and 3f57323; ADR 0024 function list committed first in db591f8; unit tests, `pnpm test:db` (149 tests across 10 files with P1-04) and `pnpm check` pass locally; the tester must check the exact SHA)
+- Status: testing (built on 3acaa9a, 2165ea4, 3f57323 and, for migration 0005 and its tests, f80c143; ADR 0024 function list committed first in db591f8; `pnpm test:db` (151 tests across 10 files) and `pnpm check` pass locally; the owner accepted ADR 0024 on 2026-12-30; CI on the pull request decides)
 - Description: organizations, memberships (one role per organization), invitations (token hash only), reset-link metadata, the allowlist for Better Auth tables, and the narrow functions of ADR 0009.
 - Acceptance:
-  - Every tenant table has `organization_id`, FORCE RLS and a policy; CI introspection fails otherwise unless the table is in `rls-allowlist.json` (CODEOWNERS review).
+  - Every tenant table has `organization_id`, FORCE RLS and a policy; CI introspection fails otherwise unless the table is in `rls-allowlist.json` (CODEOWNERS asks for the owner's review; advisory).
   - `accept_invitation(token_hash, user_id)` takes no email parameter. It reads the user's email inside the function from `ps_auth."user"` by `user_id` and compares it, lower-cased, with the invited email. `partnersync_definer` gets column privileges only (SELECT on the id, email and name columns it needs), never whole tables.
   - A narrow function lists member names and emails for one organization, after checking that the caller belongs to it.
   - Policies for `partnersync_definer` can see across organizations, so every function is tested with another organization's ids. CI fails if a function has no fixed `search_path` or is executable by PUBLIC.
@@ -246,13 +246,13 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Tests: introspection, per-function tests with foreign ids, reused-connection tests.
 - Risks: function mistakes are the largest isolation risk.
 - ADR: 0024 (the function list is written first, in this task; P1-14 only completes it)
-- Evidence (builder report, not yet tester-verified): migrations 0002 to 0004 run as the non-superuser migrator and a second run applies nothing; RLS, grants, constraints, `audit_log` append-only and every function tested with another organisation's ids; concurrency tests for `accept_invitation`; `checkRlsInventory` and `checkFunctionInventory` pass on the migrated database and have negative tests; `.github/CODEOWNERS` added for `rls-allowlist.json` (it requests the owner's review; whether it blocks a merge depends on the branch protection rule). Details and the order of the `accept_invitation` checks are in ADR 0024.
+- Evidence (builder report; a full tester run on a1eef25 passed every command, a database probe of 109 checks included): migrations 0002 to 0005 run as the non-superuser migrator and a second run applies nothing (also rehearsed against a new empty Postgres container); RLS, grants, constraints, `audit_log` append-only and every function tested with another organisation's ids; concurrency tests for `accept_invitation`; `checkRlsInventory` and `checkFunctionInventory` pass on the migrated database and have negative tests; `.github/CODEOWNERS` added for `rls-allowlist.json` (it requests the owner's review; whether it blocks a merge depends on the branch protection rule). Details and the order of the `accept_invitation` checks are in ADR 0024.
 
 ### P1-04 Roles and permission matrix (`packages/domain`, pure)
 
-- Status: testing (built on c9a711a; 58 domain tests and 3 database tests pass locally; the owner approves the matrix before the pull request; the tester must check the exact SHA)
+- Status: testing (built on c9a711a and 5534ac1; 60 domain tests and 3 database tests pass locally; the owner approved the matrix on 2026-12-30 with the change that Viewer has no `report.export`; CI on the pull request decides)
 - Description: Admin, Program Manager, Finance, Viewer, with a rule per named action. No I/O, no clock.
-- Acceptance: unit tests for every role and action; an unknown action is denied; the role list equals the roles allowed by the database check constraint (a test in `packages/db`). The full role and action matrix is shown to the owner for approval before the pull request.
+- Acceptance: unit tests for every role and action; an unknown action is denied; the role list equals the roles allowed by the database check constraint (a test in `packages/db`). The owner approved the matrix on 2026-12-30 with changes. The identity actions are final for Phase 1; the MOU, funder, project, finance, obligation, alert, dashboard, report, search and privacy actions are provisional and are shown again in the phase that builds them. The matrix and its rules are in `docs/permission-matrix.md` (generated table, checked by a test).
 - Depends on: none
 
 ### P1-05 `apps/api` skeleton
@@ -343,7 +343,7 @@ Every later task that touches these areas carries the rules in its own acceptanc
 
 ## Open notes
 
-- Decisions of 2026-12-30: ADRs 0002, 0003, 0005, 0006, 0010, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0022 accepted; 0015 (audit log keeps before and after values for non-personal fields), 0021 (images pinned by digest) and 0023 (rewritten) accepted with changes. Held as proposed: 0004 until the Phase 1 auth and RLS spike passes, 0008 until pg-boss works through a Supabase pooler mode (hosted proof), 0009 until the hosted proof passes, 0011 until the owner approves the worked examples.
+- Decisions of 2026-12-30: ADRs 0002, 0003, 0005, 0006, 0010, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0022 accepted; 0015 (audit log keeps before and after values for non-personal fields), 0021 (images pinned by digest) and 0023 (rewritten) accepted with changes. Held as proposed: 0004 until the Phase 1 auth and RLS spike passes (superseded: ADR 0004 accepted on 2026-12-30), 0008 until pg-boss works through a Supabase pooler mode (hosted proof), 0009 until the hosted proof passes, 0011 until the owner approves the worked examples.
 - Hosted secrets live outside the repository (`docs/supabase-proof.md`). The repo's `.env` holds only throwaway local values. Agents never receive hosted database URLs; the owner types hosted values into the Render and Vercel dashboards.
 - `docs/sandbox-proposal.md` holds the Claude Code sandbox and permission-rule proposal. It is not applied; the owner decides.
 
@@ -357,7 +357,7 @@ Every later task that touches these areas carries the rules in its own acceptanc
 
 - ADR 0021 records why SeaweedFS replaced MinIO in the local stack.
 - Phase 0 is done: the four CI checks are green on GitHub (PR 1 and main) and a direct push to `main` was rejected (GH006, protected branch), both as reported by the owner. PR 1 was merged by the owner, merge commit 2008590. The owner pushed both branches from their own terminal; no shipper session and no `gh` were used, and the token is deleted (`docs/first-push.md`).
-- Decision after the hosted proof: the owner accepted ADR 0008 (queue) and ADR 0009 (RLS). ADR 0004 (auth) and ADR 0011 (ledger) stay proposed.
+- Decision after the hosted proof: the owner accepted ADR 0008 (queue) and ADR 0009 (RLS). ADR 0004 (auth) and ADR 0011 (ledger) stay proposed (superseded for ADR 0004: ADR 0004 accepted on 2026-12-30).
 - Phase 1 note from the hosted proof: no named prepared statements through the Supabase transaction pooler. pg-boss works through both poolers.
 - The sandbox trial (`docs/sandbox-proposal.md`) is to be done once, for one hour at most, after Phase 0 is merged. It has not been done; it waits for the owner's go.
 - Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). P1-01 was verified on 2026-12-30 and the owner approved P1-02, P1-03 and P1-04 (built, in testing); P1-05 and later wait for the owner's approval after pull request A.

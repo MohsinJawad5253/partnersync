@@ -1,6 +1,6 @@
 # Roles and permission matrix
 
-Source of truth: `packages/domain/src/permissions.ts` (task P1-04). The API checks this matrix on every route (`can(role, action)`; anything unknown is denied). Row-level security (ADR 0009) is a separate, second check. The owner approved the matrix on 2026-12-30.
+Source of truth: `packages/domain/src/permissions.ts` (task P1-04). From pull request B on, the API must enforce this matrix on every route (`can(role, action)`; anything unknown is denied). No API exists yet. Row-level security (ADR 0009) is a separate, second check. The owner approved the matrix on 2026-12-30.
 
 ## Roles
 

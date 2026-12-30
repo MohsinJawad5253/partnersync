@@ -32,7 +32,7 @@ Migrations `0002` to `0005` hold the Better Auth tables (`ps_auth`), the identit
 - `list_my_memberships(user)`, `get_membership(user, organization)`, `list_org_members(user, organization)`, `preview_invitation(token_hash)`, `accept_invitation(token_hash, user)`: executable by the app role.
 - `create_organization(user, name)`: executable by the migration role only (the bootstrap script). `tools/db-dev/local-grants.mjs` also grants it to the app role on a local database so that development is easy. Hosted never runs that script.
 
-`rls-allowlist.json` lists the tables that are not tenant tables (Better Auth and the migration table, each with a reason) and the tenant root. Changing it needs the owner's review. `src/inventory.ts` holds the checks that CI runs through `pnpm test:db`: every table has row security enabled, forced and a policy (or is listed), and every `ps_identity` function is `SECURITY DEFINER`, owned by the definer, with a fixed `search_path` and no PUBLIC execute; the definer cannot log in and has no table-level privilege in `ps_auth`; the app role has no privilege there at all.
+`rls-allowlist.json` lists the tables that are not tenant tables (Better Auth and the migration table, each with a reason) and the tenant root. Changing it should have the owner's review (CODEOWNERS asks for it; advisory, it does not block a merge). `src/inventory.ts` holds the checks that CI runs through `pnpm test:db`: every table has row security enabled, forced and a policy (or is listed), and every `ps_identity` function is `SECURITY DEFINER`, owned by the definer, with a fixed `search_path` and no PUBLIC execute; the definer cannot log in and has no table-level privilege in `ps_auth`; the app role has no privilege there at all.
 
 ## Tests
 
