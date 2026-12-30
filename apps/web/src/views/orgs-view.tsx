@@ -3,6 +3,7 @@
 // one. Shown with a clear explanation when the person belongs to none, and after the API said they are not a member of
 // the one that was selected. Choosing one clears everything of the previous organisation (lib/org-store.ts `select`).
 import { useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { useAppContext } from "../components/app-shell";
 import { EmptyState, FailureState, LoadingState } from "../components/states";
 import { PageHeading } from "../components/ui";
@@ -14,6 +15,25 @@ export function OrgsView() {
   const router = useRouter();
   const state = useOrgState();
   const { organizations } = useAppContext();
+
+  // The frame loads the list once and keeps it while the person moves between pages. The picker is where a person decides
+  // where to work, so it asks again when it opens (not on the very first load, which the frame has just made): a person
+  // who was removed from an organisation must not be offered it as "current".
+  const { reload } = organizations;
+  const knownBefore = useRef(organizations.phase === "ready");
+  useEffect(() => {
+    if (knownBefore.current) reload();
+  }, [reload]);
+
+  // The list is fresh and the organisation this browser remembers is not in it: forget it and say so (the same thing the
+  // API's 404 does on any other page).
+  const freshList = organizations.phase === "ready" ? organizations.data : undefined;
+  const selected = state.selectedOrgId;
+  useEffect(() => {
+    if (freshList !== undefined && selected !== null && !freshList.some((o) => o.id === selected)) {
+      store.leaveOrganisation();
+    }
+  }, [freshList, selected, store]);
 
   function open(id: string) {
     store.select(id);
