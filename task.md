@@ -182,16 +182,16 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Status: pushed (FAIL on 251d9c3, 436f150, ab65143, 6967fb6 and 12e5765, all fixed or accepted; PASS on c1c1dff and on 51b5796; merged in PR 1, merge commit 2008590)
 - Description: the tester agent verifies the exact final commit in a clean worktree. Confirm the builder, tester and shipper load and each one's restrictions hold.
 - Acceptance: tester PASS evidence for HEAD; each agent's restriction demonstrated.
-- Depends on: P0-01 to P0-16 (except P0-09 and the hosted part of P0-12, which wait for the owner)
-- Evidence: pending.
+- Depends on: P0-01 to P0-16
+- Evidence: tester PASS on c1c1dffa88d09518ed06760d4a2d12a6efab1530 and on 51b57965e1e7b62a01b3f6cd8464eff7fd21685e (evidence files in `.claude/evidence/`, local and gitignored, a workflow aid; CI on GitHub decided). Earlier FAILs are listed in the status line. The follow-up docs commit on `docs/phase-0-results` has its own tester run.
 
 ### P0-18 First push, CI and branch protection
 
 - Status: pushed (reported by the owner: CI green on PR 1 and on main, direct push to main rejected with GH006; PR 1 merged, merge commit 2008590)
-- Description (order matters, `docs/first-push.md`): a) the owner creates the empty public repo and a fine-grained token for that repo only (Contents and Pull requests read and write, Metadata read, Workflows read and write, no Administration); b) with no agent running, the owner pushes `main` once from their own terminal with the token and the keychain helper switched off; c) the owner protects `main` immediately (PR required, no approvals, no force pushes, no deletions, no bypassing); d) the owner starts a separate Claude Code session with `GH_TOKEN` set only there, in which only the shipper runs; e) after CI's first run the owner adds the four required checks; f) the owner confirms a direct push to `main` is rejected, then reviews and merges the PR in the browser.
+- Description (the original plan; what was actually done is in the Record at the top of `docs/first-push.md`, and no shipper session was used) (order matters, `docs/first-push.md`): a) the owner creates the empty public repo and a fine-grained token for that repo only (Contents and Pull requests read and write, Metadata read, Workflows read and write, no Administration); b) with no agent running, the owner pushes `main` once from their own terminal with the token and the keychain helper switched off; c) the owner protects `main` immediately (PR required, no approvals, no force pushes, no deletions, no bypassing); d) the owner starts a separate Claude Code session with `GH_TOKEN` set only there, in which only the shipper runs; e) after CI's first run the owner adds the four required checks; f) the owner confirms a direct push to `main` is rejected, then reviews and merges the PR in the browser.
 - Acceptance: CI green on GitHub and a direct push to `main` is rejected.
 - Depends on: P0-17
-- Evidence: pending.
+- Evidence: reported by the owner: all four CI checks passed on PR 1 and on main (P0-05); a direct push to `main` was rejected by GitHub with `GH006` (protected branch); PR 1 was merged, merge commit 2008590. The owner pushed both branches from their own terminal; no shipper session and no `gh` were used; the token is deleted. See the Record in `docs/first-push.md`. The tester has no GitHub access, so none of this was verified by the tester.
 - ADR: 0017
 
 ## Open notes

@@ -6,13 +6,13 @@ Sources are GitHub's and git's own documentation, read on 2026-12-30. Anything m
 
 ## Record: what was actually done (reported by the owner)
 
-- The owner pushed both branches (`main` once, then `feature/phase-0-foundation`) from their own terminal. **No shipper session and no `gh` were used**, so steps d.4 to d.8 below were not exercised. They stay as written for future pushes and keep their **unverified** notes.
-- `main` is protected by a rule that requires a pull request and the four checks, with no bypassing (applies to administrators). The owner merged their own pull request, so no approving review was required.
+- The owner pushed both branches (`main` and `feature/phase-0-foundation`) from their own terminal. The order and the exact commands were not reported. **No shipper session and no `gh` were used**, so steps d.4 to d.8 below were not exercised. They stay as written for future pushes and keep their **unverified** notes.
+- `main` is protected by a rule that requires a pull request and the four checks, with no bypassing. The owner did not report an approval requirement, and merged pull request 1 themselves.
 - CI: all four checks passed on pull request 1 and again on `main` after the merge.
 - A direct push to `main` was rejected by GitHub with `GH006` (protected branch).
-- The owner merged pull request 1 in the browser, merge commit `2008590`. The token is deleted.
+- Pull request 1 was merged, merge commit `2008590` (the merge method was not reported). The token is deleted.
 - Phase 0 was therefore done by its own rule: four green checks on GitHub and a rejected direct push.
-- Settled by these results, and updated below: protected branches work on this free personal account; a pull-request rule without required approvals works and the owner could merge under it; the rejection wording is `GH006`; the four checks could be added after CI's first run. **Not settled** (the owner did not report them): whether the Workflows permission is needed to push a workflow file, whether `git -c credential.helper=` behaved as documented, and whether `gh auth setup-git` honours `GH_TOKEN`.
+- Settled by these results, and updated below: protected branches work on this free personal account (the rule exists and a direct push was rejected); the rejection wording is `GH006`. Inferred, not reported outright: a pull-request rule without required approvals works (the owner merged pull request 1 under a rule that requires a pull request and the four checks), and the four checks can be selected once they exist. **Not settled** (the owner did not report them): whether the Workflows permission is needed to push a workflow file, whether `git -c credential.helper=` behaved as documented, and whether `gh auth setup-git` honours `GH_TOKEN`.
 
 ## 0. Tools on your computer (once)
 
@@ -46,7 +46,7 @@ No agent is running. Your Mac's git has the keychain helper turned on for every 
 
 Path (GitHub docs): repository, Settings, Branches (under "Code, planning, and automation"), **Add classic branch protection rule**, branch name pattern `main`.
 
-- **Require a pull request before merging** (the docs call it "Require pull request reviews before merging" in one place). Do **not** require approvals: you cannot approve your own pull request. Confirmed in practice: the rule without required approvals was saved and the owner merged pull request 1 under it.
+- **Require a pull request before merging** (the docs call it "Require pull request reviews before merging" in one place). Do **not** require approvals: you cannot approve your own pull request. Inferred from the owner's report (a rule that requires a pull request and the four checks exists, no approval requirement was reported, and the owner merged pull request 1): a rule without required approvals works.
 - Do **not** tick "Require status checks" yet: the check names can only be chosen after CI has run once (step e).
 - **Do not allow bypassing the above settings** (GitHub: it applies the restrictions to administrators, so it applies to you).
 - Leave **Allow force pushes** and **Allow deletions** unticked. GitHub's docs: by default protected branches block force pushes and cannot be deleted.
@@ -69,7 +69,7 @@ Availability on a free personal account: GitHub's "About protected branches" pag
 
 CI runs on the pull request (it triggers on `pull_request` and on pushes to `main`). If the pull request shows "Approve and run", approve it (whether a first run needs approval is not stated).
 
-When the four jobs have run, go back to the rule: Settings, Branches, edit the `main` rule, tick **Require status checks to pass before merging**, and in the search box add: `lint, types, unit, build`, `rls proof on local Postgres`, `secret scan (full history)`, `dependency audit`. Optionally "Require branches to be up to date before merging". The owner added the four checks after CI's first run, as written here. Whether they can be picked before a first run is not stated. Save.
+When the four jobs have run, go back to the rule: Settings, Branches, edit the `main` rule, tick **Require status checks to pass before merging**, and in the search box add: `lint, types, unit, build`, `rls proof on local Postgres`, `secret scan (full history)`, `dependency audit`. Optionally "Require branches to be up to date before merging". The owner reported that `main` now requires these four checks; whether they were added after CI's first run, as written here, was not reported. Whether they can be picked before a first run is not stated. Save.
 
 ## f. Prove the rule, then merge
 
