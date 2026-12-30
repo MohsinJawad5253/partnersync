@@ -240,6 +240,39 @@ describe("organisation route pipeline (ADR 0025 steps 1 to 5)", () => {
   });
 });
 
+describe("sliding cookie sessions (P1-06)", () => {
+  const cookies = [
+    "better-auth.session_token=new; Max-Age=604800; HttpOnly",
+    "other=1; Max-Age=60",
+  ];
+
+  it("appends the Set-Cookie lines the session resolver returns, on session and org routes", async () => {
+    const { app } = makeTestApp({
+      memberships: fakeMemberships([["ann", ORG_A, "admin"]]),
+      sessionResolver: async ({ headers }) =>
+        typeof headers["x-test-user"] === "string"
+          ? { userId: headers["x-test-user"], via: "bearer", setCookies: cookies }
+          : null,
+    });
+    const session = await request(app).get("/v1/test/session").set("x-test-user", "ann");
+    expect(session.get("Set-Cookie")).toEqual(cookies);
+    const org = await request(app)
+      .get(MEMBERS)
+      .set("x-test-user", "ann")
+      .set("X-Organization-Id", ORG_A);
+    expect(org.status).toBe(200);
+    expect(org.get("Set-Cookie")).toEqual(cookies);
+  });
+
+  it("sends none when the resolver returns none, and none to a signed-out caller", async () => {
+    const { app } = world();
+    expect(
+      (await request(app).get("/v1/test/session").set("x-test-user", "ann")).get("Set-Cookie"),
+    ).toBeUndefined();
+    expect((await request(app).get("/v1/test/session")).get("Set-Cookie")).toBeUndefined();
+  });
+});
+
 describe("CSRF: cookie requests that change data need a trusted Origin", () => {
   const cookieChange = (app: ReturnType<typeof makeTestApp>["app"]) =>
     request(app).post("/v1/test/session").set("x-test-user", "ann").send({ name: "x" });

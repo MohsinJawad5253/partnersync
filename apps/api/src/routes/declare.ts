@@ -228,6 +228,8 @@ async function run(
   if (route.auth !== "public") {
     session = await deps.sessionResolver({ headers: req.headers });
     if (session === null) throw new ApiError("unauthenticated", "Authentication is required");
+    // A sliding cookie session: the browser cookie must slide with it (see auth/session-resolver.ts).
+    for (const cookie of session.setCookies ?? []) res.append("Set-Cookie", cookie);
   }
 
   // 2. CSRF

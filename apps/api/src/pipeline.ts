@@ -17,6 +17,11 @@ export interface ResolvedSession {
   userId: string;
   /** How the caller authenticated. Only cookie sessions need CSRF protection. */
   via: SessionVia;
+  /**
+   * `Set-Cookie` lines the session library wants sent with the response (a sliding session gets a new cookie
+   * lifetime). The route pipeline appends them to the response. Only for cookie sessions (P1-06).
+   */
+  setCookies?: readonly string[];
 }
 
 /** Returns the session for these headers, or null when there is none (no cookie, no token, expired, revoked). */

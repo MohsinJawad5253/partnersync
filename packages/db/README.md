@@ -10,6 +10,8 @@ The only package that imports `pg`. It holds the database wrapper (`createDb`: `
 - Migration files are `migrations/NNNN_name.sql`. Role names are placeholders `{{app_role}}`, `{{auth_role}}`, `{{definer_role}}`. Never edit a migration that has been applied: add a new one. The checksum is of the file text before substitution.
 - No passwords, URLs or secrets in a migration. Passwords for login roles are set outside the migrations.
 
+- `createAuthDatabase({ connectionString, max? })` (`src/auth-database.ts`, P1-06) is the pool Better Auth uses, as the auth role. Better Auth needs a Kysely dialect around a pg pool (the only way to put its tables in `ps_auth`), so this package builds the pool and the dialect and `apps/api` never imports `pg` or `kysely`. Kysely sends every query unnamed, so the pooler rules above hold; `src/auth-database.db.test.ts` runs it directly and through the PgBouncer twin (a transaction, 30 concurrent parameterised queries, a rollback, permission denied on the tenant tables). Keep its `max` at or below the pooler's pool size.
+
 ## Run it locally
 
 ```sh

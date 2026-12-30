@@ -1,6 +1,6 @@
 # @partnersync/api
 
-The REST API (Express 5, TypeScript strict, ESM). All business logic lives here (CLAUDE.md). P1-05 is the skeleton: configuration, logger, request pipeline, route declarations, OpenAPI, CSRF, rate limiter. Better Auth is added in P1-06 and the identity routes in P1-07 to P1-09; they add routes through `defineRoute` (`src/routes/declare.ts`) and list them in `src/routes/index.ts`.
+The REST API (Express 5, TypeScript strict, ESM). All business logic lives here (CLAUDE.md). P1-05 is the skeleton: configuration, logger, request pipeline, route declarations, OpenAPI, CSRF, rate limiter. P1-06 adds Better Auth (sign-up, sign-in, sessions, bearer tokens, password change) and the bootstrap script; the identity routes of P1-07 to P1-09 add routes through `defineRoute` (`src/routes/declare.ts`) and list them in `src/routes/index.ts`.
 
 ## Run it
 
@@ -13,7 +13,7 @@ curl http://127.0.0.1:4000/v1/health       # {"status":"ok"}
 curl http://127.0.0.1:4000/v1/openapi.json
 ```
 
-Until P1-06 the server has no session resolver, so every `session` or `org` route answers 401.
+`session` and `org` routes use the real session resolver (Better Auth, `src/auth/session-resolver.ts`). The database roles, migrations and the local setup are described in `packages/db/README.md`.
 
 ## Configuration (`src/config.ts`)
 
@@ -48,9 +48,84 @@ Every route is declared with `defineRoute({ method, path, auth, permission?, par
 
 Errors always have the shape `{ "error": { "code", "message", "requestId" } }` (`@partnersync/contracts`). Unknown failures are logged (scrubbed) and answered with a fixed message.
 
-## Extension point for Better Auth (P1-06)
+## Better Auth (P1-06, ADR 0004)
 
-`createApp({ mountBeforeBody })` calls your function with the Express app after the request id, headers, request log and the blocked routes, and before `express.json()`. Better Auth's handler must be mounted there. Whatever is mounted there is not covered by the pipeline: it must be listed as an `ExternalRoute` in the coverage test and bring its own CSRF and rate limit (`rateLimitMiddleware`). `GET /v1/auth/reset-password/:token` is already answered with the generic 404 before that point (`src/routes/blocked.ts`).
+Better Auth 1.7.32 handles credentials, sessions and bearer tokens only. Organisations, roles and invitations are our own tables. `src/compose.ts` wires the pieces (two pools, Better Auth, the session resolver, the mount); `server.ts` and the database tests both use it.
+
+| File                           | What it does                                                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `src/auth/create-auth.ts`      | `buildAuthOptions` (every ADR 0004 condition, readable by tests) and `createAuth`                                            |
+| `src/auth/endpoints.ts`        | the allowlist of endpoints that reach Better Auth, and the paths switched off with `disabledPaths`                           |
+| `src/auth/mount.ts`            | mounts Better Auth before body parsing at `/v1/auth`; allowlist, rate limit, CSRF origin check, body limit, failure log      |
+| `src/auth/session-resolver.ts` | `auth.api.getSession` for the request pipeline; says `cookie` or `bearer`; passes the renewed cookie of a sliding session on |
+| `src/auth/invitation-gate.ts`  | the sign-up check for `SIGNUP_MODE=invitation`                                                                               |
+| `src/auth/bootstrap-scope.ts`  | the one in-process path past that gate, used only by `src/bootstrap.ts`                                                      |
+| `src/auth/reset-token.ts`      | `requestResetToken`: captures the reset token in memory for the call that asked (P1-09 builds on it)                         |
+| `src/auth/cli-config.ts`       | the config the Better Auth CLI `generate` reads (see "The committed SQL")                                                    |
+
+### Endpoints under `/v1/auth`
+
+Better Auth registers about 30 endpoints. Only these five are reachable; every other (method, path) pair is answered with the generic 404 by `mount.ts` before Better Auth sees it, and the known ones are also in `disabledPaths`. `src/auth/endpoints.test.ts` lists what the installed library registers and compares it with a list written out in the test, so a library upgrade that opens a new endpoint fails until a person decides.
+
+| Method and path                 | Marking | Who may call it                                                          | What it does and its errors                                                                                                                                                               | Rate limit (per address) |
+| ------------------------------- | ------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `POST /v1/auth/sign-up/email`   | public  | anyone (open mode) or the holder of a valid invitation (invitation mode) | creates the user and a session; 400 `FAILED_TO_CREATE_USER` when refused (the same answer for every reason), 422 duplicate email, 400 bad input                                           | 5 per hour               |
+| `POST /v1/auth/sign-in/email`   | public  | anyone                                                                   | cookie and `set-auth-token` header; 401 `INVALID_EMAIL_OR_PASSWORD` (same for a wrong password and an unknown email)                                                                      | 10 per 10 minutes        |
+| `POST /v1/auth/sign-out`        | session | the session owner                                                        | ends that session; idempotent; a cookie request needs a trusted Origin (403 `origin_not_allowed`)                                                                                         | 300 per minute           |
+| `GET /v1/auth/get-session`      | session | anyone                                                                   | the session and user, or `null`; renews a sliding session                                                                                                                                 | 300 per minute           |
+| `POST /v1/auth/change-password` | session | the session owner                                                        | changes the password and ends every session of the person, the current one included (the person signs in again); 400 for a wrong current or too short new password; 401 without a session | 10 per 10 minutes        |
+
+All of them: 429 `rate_limited` with `Retry-After` in the contract error shape, 403 `origin_not_allowed` for a request with a Cookie header and no trusted Origin, 400 for a body that is not JSON, 413 over 16 kB. Better Auth's own error bodies (`{ code, message }`) are passed through unchanged for its own failures; errors made by our layers use the contract shape. The public reset endpoints (`/request-password-reset`, `/reset-password`) and `GET /reset-password/:token` are closed: resets are Admin-created links (P1-09).
+
+Better Auth's sign-in answers "wrong password" and "unknown email" with the same status and body. Sign-up answers 422 for an email that already exists, which tells a caller that the email is registered: a known limit, limited by the sign-up rate limit; in invitation mode it still needs no token to learn that. (Mitigation if it matters: a precheck before Better Auth; not built.)
+
+### Sessions
+
+7 days, sliding (`expiresIn` 7 days, `updateAge` 1 day): a session used after a day is extended to 7 days again in the database. A cookie client gets the renewed cookie in the response of whichever route resolved the session; a bearer client has no cookie, its expiry lives in the database. Cookie attributes: `HttpOnly`, `SameSite=Lax`, `Secure` when `PS_ENV=production`. There is no cookie cache, so revocation (sign-out, password change or reset, a deleted row) takes effect on the next request. The session token is stored in plain text in `ps_auth.session` (accepted risk, ADR 0004 condition 2); `bearer({ requireSignature: true })` makes the raw database value useless as a bearer token. No client address is read or stored (`advanced.ipAddress.disableIpTracking`): Better Auth would take it from `X-Forwarded-For`, which a client can forge. Our rate limits key on `req.ip`, which honours `TRUST_PROXY` only when it is configured. Better Auth's own rate limiter is off for that reason; ours covers the five endpoints above.
+
+`via` is `bearer` when the request has an `Authorization: Bearer ...` header; the Cookie header of such a request is then not shown to Better Auth, so only the bearer token can have authenticated it and the CSRF check that bearer requests skip cannot be sidestepped by a valid cookie.
+
+### Sign-up
+
+`SIGNUP_MODE=open` (local development and tests): anyone may sign up. `SIGNUP_MODE=invitation` (hosted, and the default when unset): the `databaseHooks.user.create.before` hook reads the header `x-invitation-token` (a body field cannot carry it), hashes it with SHA-256, asks `ps_identity.preview_invitation` (app role) and requires a valid invitation whose masked email equals the masked email of the person signing up (first character, `***`, `@domain`, compared in lower case). It only validates: `accept_invitation` (P1-08) consumes the invitation and does the exact email check. Any refusal, and any failure of the check itself, gives the same generic 400 and creates no user row. Limit (ADR 0025): a person whose email has the same first character and domain as the invited one can create an account, but cannot join the organisation.
+
+### Bootstrap: the first Admin and organisation
+
+Run by the owner in their own terminal, never by an agent and never as part of the API. All input comes from environment variables (never the command line, which would show in process lists and shell history); the script refuses any argument. It prints only the new organisation id and the user id.
+
+```sh
+source scripts/dev-env.sh && pnpm --filter @partnersync/api build
+# the API's own variables (DATABASE_URL, AUTH_DATABASE_URL, BETTER_AUTH_SECRET, BASE_URL, PS_ENV, SIGNUP_MODE, ...) plus:
+export BOOTSTRAP_ORG_NAME='Example Organisation'
+export BOOTSTRAP_ADMIN_EMAIL='admin@example.test'
+export BOOTSTRAP_ADMIN_PASSWORD='...at least 12 characters, typed by you...'
+export BOOTSTRAP_DATABASE_URL='postgres://...'   # may execute ps_identity.create_organization
+pnpm --filter @partnersync/api bootstrap
+unset BOOTSTRAP_ADMIN_PASSWORD BOOTSTRAP_DATABASE_URL
+```
+
+- `BOOTSTRAP_DATABASE_URL`: hosted, only the migration role, typed by the owner (the app role has no EXECUTE on `create_organization`). Locally, the migrator URL, or the app role after `node tools/db-dev/local-grants.mjs`. Agents never get a hosted URL.
+- `BOOTSTRAP_ADMIN_NAME` is optional (default `Administrator`).
+- It creates the user through Better Auth's server-side API inside `runInBootstrapScope`, the only path past the invitation gate, then calls `create_organization`. The session that sign-up opens is deleted again.
+- If a user with that email already exists their password is not touched (and the password you give is not compared); the script creates a new organisation for them. Each run creates one organisation. If the organisation step fails after the user step, run it again: the user is reused.
+- On failure it prints a stage (`configuration`, `user` or `organization`) and, for a database error, the SQLSTATE. Never a value, an email, a password or a URL.
+- `src/auth/bootstrap-scope.ts` explains why HTTP cannot reach it; `src/bootstrap.db.test.ts` tries headers, body fields and query values against the API in invitation mode.
+
+### The committed SQL
+
+`packages/db/migrations/0002_better_auth_tables.sql` must equal what the Better Auth CLI prints for the final configuration. `src/auth/schema.db.test.ts` runs `auth generate` (CLI package `auth` 1.7.32, read through `src/auth/cli-config.ts`, which builds the same options as the API) against an empty throwaway database and compares the statements. To look at the output by hand: `PS_GENERATE_DATABASE_URL=<an empty local database> node apps/api/node_modules/auth/dist/index.mjs generate --config src/auth/cli-config.ts --output /tmp/x.sql -y` from `apps/api`. If the configuration ever needs a table change, add a NEW migration; never edit 0002.
+
+### Known limits
+
+- Rate limits are in memory and per address, per process (ADR 0025); there is no limit per account, so a guessing attack spread over many addresses is not slowed down.
+- Better Auth's passwords use its default scrypt settings; the minimum length is 12, the maximum 128.
+- Better Auth's own error bodies differ from the contract shape (`{ code, message }`).
+- The reset token lifetime is Better Auth's default (1 hour) until P1-09 decides what Admin reset links need.
+- Hosted behaviour through the real Supabase poolers is proven in P1-13, not here.
+
+## Extension point for Better Auth
+
+`createApp({ mountBeforeBody })` calls your function with the Express app after the request id, headers, request log and the blocked routes, and before `express.json()`. `compose.ts` mounts Better Auth there with `mountAuth`. Whatever is mounted there is not covered by the pipeline: it must be listed as an `ExternalRoute` in the coverage test (`AUTH_EXTERNAL_ROUTES`) and bring its own CSRF and rate limit. `GET /v1/auth/reset-password/:token` is answered with the generic 404 before that point (`src/routes/blocked.ts`), tested with a valid token.
 
 ## Logging (`src/logger.ts`)
 
@@ -63,8 +138,11 @@ JSON lines on stdout. Fields named like `authorization`, `cookie`, `token`, `pas
 ## Tests
 
 - `pnpm --filter @partnersync/api test`: unit tests, no database. They include the route coverage test (`src/routes/coverage.test.ts`), which walks the routes Express registered and fails when one is not declared, an `org` route has no permission, or a route has no explicit marking, and the log scan (`src/log-scan.test.ts`).
-- `pnpm test:db`: `src/membership.db.test.ts` runs the default membership resolver against the local Postgres, direct and through PgBouncer. It uses the throwaway-database fixture of `packages/db`.
+  P1-06 adds: `auth/create-auth.test.ts` (every ADR 0004 condition read off the options object), `auth/endpoints.test.ts` (the endpoint allowlist against the installed library), `auth/mount.test.ts` (rate limit, CSRF, body rules and failure log with a fake Better Auth), `auth/session-resolver.test.ts`, `auth/bootstrap-scope.test.ts`, `start.test.ts` (the application refuses to start with production and open sign-up, a short secret and so on) and `bootstrap.test.ts` (input handling).
+- `pnpm test:db`: `src/membership.db.test.ts` runs the default membership resolver against the local Postgres, direct and through PgBouncer. It uses the throwaway-database fixture of `packages/db`. P1-06 adds, all with the real Better Auth against a migrated throwaway database: `auth/auth.http.db.test.ts` (sign-up, sign-in with cookie and bearer, get-session, sign-out, revocation, expired and sliding sessions, wrong password, CSRF, password change, reset tokens, the blocked `GET /reset-password/:token` with a valid token, rate limits; direct and through the pooler), `auth/signup-gate.db.test.ts` (invitation mode: valid, missing, wrong, expired, revoked, used and mismatching invitations, fail-closed), `auth/schema.db.test.ts` (the committed SQL equals the CLI output) and `bootstrap.db.test.ts` (the bootstrap script, and HTTP cannot open the gate).
 
 ## Sources checked (2026-12-30)
+
+Better Auth (1.7.32, read on 2026-12-30): Express integration and `toNodeHandler` (https://www.better-auth.com/docs/integrations/express: mount before body parsing, `/api/auth/*splat` for Express 5), options (https://www.better-auth.com/docs/reference/options), bearer plugin and `requireSignature` (https://www.better-auth.com/docs/plugins/bearer), sessions (https://www.better-auth.com/docs/concepts/session-management), hooks (https://www.better-auth.com/docs/concepts/hooks), database hooks (https://www.better-auth.com/docs/concepts/database), non-default schema (https://www.better-auth.com/docs/adapters/postgresql#use-a-non-default-schema). Every option name used was also checked against the installed type file `@better-auth/core/dist/types/init-options.d.mts`. The option names `advanced.ipAddress.disableIpTracking`, `ipAddressHeaders`, `useSecureCookies`, `defaultCookieAttributes`, `disableCSRFCheck`, `disabledPaths`, `backgroundTasks`, `revokeSessionsOnPasswordReset`, `verification.storeIdentifier`, `session.updateAge`, `schemaName` and `requireSignature` were each found on the docs pages above (searched in the fetched pages on 2026-12-30); behaviour was checked by tests, not taken from the docs (for example, sessions are stored with an empty `ipAddress`). Unverified: that Better Auth's origin and CSRF checks switch themselves off when `NODE_ENV=test` is documented anywhere; it is read from the installed source (`context/create-context.mjs`, `skipOriginCheck`) and the options are therefore set explicitly.
 
 Express 5 error handling (rejected promises reach the error handler) and migration notes: https://expressjs.com/en/guide/error-handling.html, https://expressjs.com/en/guide/migrating-5.html. Express `trust proxy`: https://expressjs.com/en/guide/behind-proxies.html. Zod 4 JSON Schema conversion: https://zod.dev/json-schema. OpenAPI 3.1 and JSON Schema 2020-12: https://spec.openapis.org/oas/v3.1.0#schema-object. The route coverage test reads Express router internals (`app.router.stack`, `layer.route`, `layer.rawPath`, `layer.slash`) that are not a documented API: self-tests fail if an upgrade changes them.

@@ -3,7 +3,11 @@
 import express from "express";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { makeTestApp, testRoutes } from "../test-support/app.js";
+import { ALLOWED_AUTH_ENDPOINTS } from "../auth/endpoints.js";
+import { AUTH_EXTERNAL_ROUTES, mountAuth } from "../auth/mount.js";
+import { composeApp } from "../compose.js";
+import { silentLogger } from "../logger.js";
+import { makeTestApp, testConfig, testRoutes } from "../test-support/app.js";
 import { BLOCKED_ROUTES } from "./blocked.js";
 import { defineRoute, type RouteDefinition } from "./declare.js";
 import { appRoutes } from "./index.js";
@@ -36,6 +40,61 @@ describe("route coverage of the real application", () => {
       { method: "GET", path: "/v1/health" },
       { method: "GET", path: "/v1/openapi.json" },
     ]);
+  });
+});
+
+describe("with Better Auth mounted (P1-06)", () => {
+  const mounted = () =>
+    makeTestApp({
+      extraRoutes: [],
+      mountBeforeBody: (a) =>
+        mountAuth(a, {
+          auth: { handler: async () => new Response("{}") } as never,
+          config: { trustedOrigins: [] },
+          logger: silentLogger,
+        }),
+    }).app;
+
+  it("the one registration of the mount is listed as external, and the check passes with it", () => {
+    expect(
+      findRouteProblems(mounted(), appRoutes, [...BLOCKED_ROUTES, ...AUTH_EXTERNAL_ROUTES]),
+    ).toEqual([]);
+    expect(AUTH_EXTERNAL_ROUTES.map((r) => `${r.method} ${r.path} ${r.auth}`)).toEqual([
+      "* /v1/auth/*splat public",
+    ]);
+  });
+
+  it("holds for the application as the server composes it (real Better Auth, lazy pools)", async () => {
+    const runtime = composeApp(testConfig(), { logger: silentLogger });
+    try {
+      expect(
+        findRouteProblems(runtime.app, appRoutes, [...BLOCKED_ROUTES, ...AUTH_EXTERNAL_ROUTES]),
+      ).toEqual([]);
+      expect(listRegisteredRoutes(runtime.app)).toEqual([
+        { method: "GET", path: "/v1/auth/reset-password/:token" },
+        { method: "*", path: "/v1/auth/*splat" },
+        { method: "GET", path: "/v1/health" },
+        { method: "GET", path: "/v1/openapi.json" },
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("fails when the mount is not listed (an unmarked route cannot hide behind the wildcard)", () => {
+    expect(findRouteProblems(mounted(), appRoutes, BLOCKED_ROUTES)).toEqual([
+      "* /v1/auth/*splat: registered but not declared (use defineRoute, or list it as external)",
+    ]);
+  });
+
+  it("every endpoint the mount forwards has an explicit public or session marking, a limit and a place in the listing", () => {
+    expect(ALLOWED_AUTH_ENDPOINTS.length).toBeGreaterThan(0);
+    const reason = AUTH_EXTERNAL_ROUTES[0]?.reason ?? "";
+    for (const endpoint of ALLOWED_AUTH_ENDPOINTS) {
+      expect(["public", "session"]).toContain(endpoint.auth);
+      expect(["signIn", "signUp", "changePassword", "session"]).toContain(endpoint.limit);
+      expect(reason).toContain(`${endpoint.method} ${endpoint.path}`);
+    }
   });
 });
 

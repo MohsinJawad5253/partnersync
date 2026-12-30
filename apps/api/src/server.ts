@@ -1,50 +1,41 @@
 // Starts the API from the environment. Run with `node dist/server.js` after the variables in apps/api/README.md are
-// set. A bad configuration prints the problem (never a value) and exits with status 1.
-import { createDb } from "@partnersync/db";
-import { createApp } from "./app.js";
-import { ConfigError, loadConfig } from "./config.js";
-import { createLogger } from "./logger.js";
+// set. A bad configuration prints the problem (never a value) and exits with status 1, before a pool or a listener exists.
+import { pathToFileURL } from "node:url";
+import { ConfigError } from "./config.js";
+import { startApi, type RunningApi } from "./start.js";
 
-function main(): void {
-  let config;
-  try {
-    config = loadConfig(process.env);
-  } catch (error) {
-    // ConfigError messages hold variable names and rules only. Anything else is reported by name.
-    console.error(
-      error instanceof ConfigError ? error.message : "The configuration could not be loaded",
-    );
-    process.exitCode = 1;
-    return;
-  }
-
-  const logger = createLogger({ level: config.logLevel });
-  const db = createDb({
-    connectionString: config.databaseUrl,
-    onPoolError: (error) => logger.error("db_pool_error", { error }),
-  });
-  const app = createApp({
-    config,
-    db,
-    logger,
-    // No session resolver until P1-06 (Better Auth): every request to a session or org route is answered 401.
-    sessionResolver: async () => null,
-  });
-
-  const server = app.listen(config.port, (error) => {
-    if (error) {
-      logger.error("listen_failed", { error });
-      process.exitCode = 1;
-      return;
-    }
-    logger.info("listening", { port: config.port, env: config.env });
-  });
-
-  const stop = () => {
-    server.close(() => void db.end());
-  };
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
+export interface ServerIo {
+  err(line: string): void;
 }
 
-main();
+/** Returns the running API, or null after printing why it could not start (the caller exits with status 1). */
+export async function runServer(
+  env: Readonly<Record<string, string | undefined>>,
+  io: ServerIo,
+): Promise<RunningApi | null> {
+  try {
+    return await startApi(env);
+  } catch (error) {
+    // ConfigError messages hold variable names and rules only. Anything else is reported by name, never by message:
+    // a connection error can carry a host name or a user name.
+    io.err(
+      error instanceof ConfigError
+        ? error.message
+        : `The API could not start (${error instanceof Error ? error.name : "unknown error"})`,
+    );
+    return null;
+  }
+}
+
+// Run only when started as a script, never when imported by a test.
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
+  const running = await runServer(process.env, { err: (line) => console.error(line) });
+  if (running === null) {
+    process.exitCode = 1;
+  } else {
+    const shutdown = () => void running.stop();
+    process.once("SIGTERM", shutdown);
+    process.once("SIGINT", shutdown);
+  }
+}
