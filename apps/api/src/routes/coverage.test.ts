@@ -79,7 +79,7 @@ describe("with Better Auth mounted (P1-06)", () => {
       mountBeforeBody: (a) =>
         mountAuth(a, {
           auth: { handler: async () => new Response("{}") } as never,
-          config: { trustedOrigins: [] },
+          config: { trustedOrigins: [], proxySecret: undefined },
           logger: silentLogger,
         }),
     }).app;

@@ -164,6 +164,29 @@ describe("loadConfig", () => {
     expect(refusal(testEnv({ TRUST_PROXY: "-1" })).issues.join()).toContain("TRUST_PROXY");
   });
 
+  it("PROXY_SHARED_SECRET is optional; in production it must be 32 bytes and not repetitive, and no message echoes it", () => {
+    expect(loadConfig(testEnv()).proxySecret).toBeUndefined();
+    expect(loadConfig(testEnv({ PROXY_SHARED_SECRET: "" })).proxySecret).toBeUndefined();
+    const good = randomSecret();
+    expect(loadConfig(testEnv({ PROXY_SHARED_SECRET: good })).proxySecret).toBe(good);
+    // Outside production any text is accepted (local development and tests).
+    expect(loadConfig(testEnv({ PROXY_SHARED_SECRET: "short" })).proxySecret).toBe("short");
+    const production = {
+      PS_ENV: "production",
+      SIGNUP_MODE: "invitation",
+      BASE_URL: "https://api.example.test",
+    };
+    expect(loadConfig(testEnv({ ...production, PROXY_SHARED_SECRET: good })).proxySecret).toBe(
+      good,
+    );
+    expect(loadConfig(testEnv({ ...production })).proxySecret).toBeUndefined();
+    for (const weak of ["short-secret", "ab".repeat(40), "a".repeat(40)]) {
+      const error = refusal(testEnv({ ...production, PROXY_SHARED_SECRET: weak }));
+      expect(error.issues.join()).toContain("PROXY_SHARED_SECRET");
+      expect(error.message).not.toContain(weak);
+    }
+  });
+
   it("validates PORT and LOG_LEVEL", () => {
     expect(loadConfig(testEnv({ PORT: "8080", LOG_LEVEL: "debug" }))).toMatchObject({
       port: 8080,

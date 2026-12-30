@@ -1307,7 +1307,7 @@ describe.each([
                 return new Response("{}");
               },
             } as never,
-            config: { trustedOrigins: [] },
+            config: { trustedOrigins: [], proxySecret: undefined },
             logger: silentLogger,
           }),
       }).app;

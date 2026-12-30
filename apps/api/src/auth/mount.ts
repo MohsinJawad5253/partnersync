@@ -56,7 +56,7 @@ export const DEFAULT_AUTH_LIMITS: AuthLimits = Object.freeze({
 
 export interface MountAuthOptions {
   auth: PartnerSyncAuth;
-  config: Pick<Config, "trustedOrigins">;
+  config: Pick<Config, "trustedOrigins" | "proxySecret">;
   logger: Logger;
   limits?: Partial<AuthLimits>;
   /** Milliseconds since the epoch; tests control the rate limit windows with it. */
@@ -149,7 +149,7 @@ export function mountAuth(app: Express, options: MountAuthOptions): void {
   const protect: RequestHandler = (req, res, next) => {
     try {
       const endpoint = res.locals["authEndpoint"] as AllowedAuthEndpoint;
-      enforceRateLimit(limiters[endpoint.limit], req);
+      enforceRateLimit(limiters[endpoint.limit], req, config.proxySecret);
       if (needsOriginCheck(req.method, null, req.headers)) {
         assertTrustedOrigin(req.get("Origin"), config.trustedOrigins);
       }

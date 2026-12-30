@@ -6,6 +6,7 @@ import { z } from "zod";
 export * from "./audit.js";
 export * from "./identity.js";
 export * from "./invitations.js";
+export * from "./proxy.js";
 export * from "./reset-links.js";
 
 /** The only place the API reads the organisation from (ADR 0025, step 2). Never the path, the query or the body. */
