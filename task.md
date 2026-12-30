@@ -308,20 +308,20 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-11 Isolation suite and bearer tests
 
-- Status: todo
+- Status: testing (built on 597e4db: table registry and probes read from the catalogue, route registry read from the declared routes and OpenAPI, both with meta-tests that fail naming a missing route or table; organisations alternated over reused connections direct and through PgBouncer, after errors and rollbacks; bearer issue, extend, expire, revoke; no isolation bug found; tester not yet run on the final commit)
 - Description: two organizations, every route and table, other organization's ids give 404, pooled-connection reuse, bearer issue, session extension and revoke.
 - Depends on: P1-07 to P1-10 (this is the phase exit test)
 
 ### P1-12 Minimal web
 
-- Status: todo
+- Status: testing (built on 2f6b24e, 060ff08, 5b761ea, 219022c, b2c0351, 006f718, 93288c0: apps/web with a same-origin proxy, nonce CSP, fragment tokens, organisation switcher with state clearing, members, invitations, audit log; browser suite `pnpm test:e2e` 71 passed, 1 skipped, local only and not in CI; ADR 0026 proposed; tester not yet run on the final commit)
 - Description: `apps/web` (no business logic): sign-in, sign-up with invitation, organization selection, members and invitations pages, same-origin proxy.
 - Acceptance: two browsers, two organizations, the other organization's ids give 404.
 - Depends on: P1-06 to P1-08
 
 ### P1-13 Hosted check (run by the owner)
 
-- Status: todo
+- Status: script built on 1774c60 and rehearsed locally (including a failed run followed by a rerun, a refusal on unknown data, and session and transaction PgBouncer); NOT run against Supabase. Waiting for the owner to run it (`docs/identity-proof.md`) and send the output.
 - Description: the proof script gets an identity smoke test through both poolers (auth and tenant roles, sign-in, `withOrg`). Same method as before: secrets file outside the repo, agent sessions closed, whole file deleted after a pass.
 - Depends on: P1-11
 - Needs: the owner.
@@ -360,5 +360,5 @@ Every later task that touches these areas carries the rules in its own acceptanc
 - Decision after the hosted proof: the owner accepted ADR 0008 (queue) and ADR 0009 (RLS). ADR 0004 (auth) and ADR 0011 (ledger) stay proposed (superseded for ADR 0004: ADR 0004 accepted on 2026-12-30).
 - Phase 1 note from the hosted proof: no named prepared statements through the Supabase transaction pooler. pg-boss works through both poolers.
 - The sandbox trial (`docs/sandbox-proposal.md`) is to be done once, for one hour at most, after Phase 0 is merged. It has not been done; it waits for the owner's go.
-- Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). P1-01 to P1-04 are verified; pull request A was merged as PR 3 (merge commit 9887ed7) with all 4 CI checks green. The owner approved P1-05 to P1-10 for pull request B (branch `phase-1/identity-api`, order P1-05, P1-06, P1-10, P1-07, P1-08, P1-09); P1-11 and P1-12 wait for the owner's approval after pull request B.
+- Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). P1-01 to P1-04 are verified; pull request A was merged as PR 3 (merge commit 9887ed7) with all 4 CI checks green. The owner approved P1-05 to P1-10 for pull request B (branch `phase-1/identity-api`, order P1-05, P1-06, P1-10, P1-07, P1-08, P1-09); pull request B was merged as PR 4 (merge commit c4eda9a) with all 4 CI checks green and the owner accepted ADR 0025. The owner then approved P1-11, P1-12 and building the P1-13 script for pull request C (branch `phase-1/identity-web`). P1-14 waits for the owner's P1-13 result from the hosted project.
 - Phase 2 onward: tasks not yet defined. They are proposed and approved by the owner before each phase.
