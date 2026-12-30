@@ -5,7 +5,7 @@ Single source of truth for work. Read it at the start of every session and updat
 Statuses: `todo`, `building`, `testing`, `verified`, `pushed`, `blocked`.
 `verified` is set only after a tester PASS on the exact commit (evidence file `.claude/evidence/<sha>.json`, kept outside git). A later commit that changes only `task.md` is re-run by the tester so the PASS always names HEAD.
 
-Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session proposes small tasks and the owner approves them (owner rule).
+Phases 2 to 8 have no tasks here yet. Before each phase starts, the main session proposes small tasks and the owner approves them (owner rule).
 
 ## Phase 0: Foundation
 
@@ -194,6 +194,127 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Evidence: reported by the owner: all four CI checks passed on PR 1 and on main (P0-05); a direct push to `main` was rejected by GitHub with `GH006` (protected branch); PR 1 was merged, merge commit 2008590. The owner pushed both branches from their own terminal; no shipper session and no `gh` were used; the token is deleted. See the Record in `docs/first-push.md`. The tester has no GitHub access, so none of this was verified by the tester.
 - ADR: 0017
 
+## Phase 1: Identity (tasks approved by the owner on 2026-12-30, with changes)
+
+Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B: P1-05 to P1-10. PR C: P1-11, P1-12 and P1-14, after the owner runs P1-13. Phase exit: two organizations cannot see each other's data by any route, pooled-connection tests pass, the allowlist check works. Owner answers: first organization and Admin come from a bootstrap script run by the owner; on hosted, sign-up needs a valid invitation enforced on the server and `partnersync_app` has no EXECUTE on `create_organization`; no deploy in Phase 1; invitation email match is case-insensitive and emails are not verified, so having the link is the real proof (documented, and the email is masked in the invitation preview); sessions last 7 days sliding for web and bearer, mobile length is decided in the mobile phase, all sessions are revoked on password change; failed sign-ins are logged in the app log without emails, passwords or tokens.
+
+### P1-01 Auth and RLS spike (ADR 0004)
+
+- Status: todo
+- Description: throwaway code in `spikes/auth-rls/`, never imported by `apps/` or `packages/`. Time limit: one working day, hard stop at 6 hours of work. Choose the PgBouncer image here, pinned by digest, because the spike needs it.
+- Acceptance (pass only if all hold):
+  1. Better Auth runs as a role `partnersync_auth` with no CREATE right, in schema `ps_auth`, from reviewed SQL (output of `generate`), not from its own migrate step.
+  2. Email and password sign-up and sign-in work with no email provider.
+  3. The bearer token comes from the `set-auth-token` header, authenticates an Express 5 route through `auth.api.getSession`, and stops working after revocation.
+  4. `requestPasswordReset` calls our `sendResetPassword`, we capture the token, and `resetPassword` finishes the reset.
+  5. The tenant role `partnersync_app` cannot read anything in `ps_auth` (permission denied).
+  6. Everything above works through a local PgBouncer in transaction mode with prepared statements off, and no token appears in logs.
+- Also check and report (a finding, not a pass condition unless it breaks a rule above): whether Better Auth stores session and reset tokens in plain text and can hash them; whether revocation is immediate (no cookie cache); whether the public reset route can be disabled; whether sign-up can be gated by an invitation; whether `sendResetPassword` can hand the token back within the same request.
+- If it fails: one hour to fix. If it still fails, stop and bring the owner options with trade-offs: the auth pool on the session pooler, Supabase Auth on the free plan, or our own implementation. None is started without approval.
+- Depends on: none
+- Tests: the acceptance list is the test (a script in the spike folder); evidence is the redacted output.
+- Risks: young library, no pooler guidance in its docs, tokens stored in plain text.
+- ADR: 0004 (accepted or superseded at P1-14)
+
+### P1-02 Database foundation: roles, migrations, driver wrapper, pooler twin
+
+- Status: todo
+- Description: roles (migration, `partnersync_auth`, `partnersync_app`, non-login `partnersync_definer`), `packages/db` with hand-written SQL migrations, the only `pg` import, a `withOrg` transaction helper, PgBouncer in Compose (image from P1-01, pinned by digest).
+- Acceptance: migrations run locally and in CI as a non-superuser role with CREATEROLE, to match Supabase; tests cover role creation, SET ROLE, function ownership and a second run on an existing database; `pnpm check` and the RLS proof still pass; a named statement fails through the pooler twin and our wrapper never sends one.
+- Depends on: P1-01 pass
+- Risks: image trust, extra CI minutes.
+
+### P1-03 Identity schema, RLS and functions
+
+- Status: todo
+- Description: organizations, memberships (one role per organization), invitations (token hash only), reset-link metadata, the allowlist for Better Auth tables, and the narrow functions of ADR 0009.
+- Acceptance:
+  - Every tenant table has `organization_id`, FORCE RLS and a policy; CI introspection fails otherwise unless the table is in `rls-allowlist.json` (CODEOWNERS review).
+  - `accept_invitation(token_hash, user_id)` takes no email parameter. It reads the user's email inside the function from `ps_auth."user"` by `user_id` and compares it, lower-cased, with the invited email. `partnersync_definer` gets column privileges only (SELECT on the id, email and name columns it needs), never whole tables.
+  - A narrow function lists member names and emails for one organization, after checking that the caller belongs to it.
+  - Policies for `partnersync_definer` can see across organizations, so every function is tested with another organization's ids. CI fails if a function has no fixed `search_path` or is executable by PUBLIC.
+  - On hosted, `partnersync_app` has no EXECUTE on `create_organization`.
+- Depends on: P1-02
+- Tests: introspection, per-function tests with foreign ids, reused-connection tests.
+- Risks: function mistakes are the largest isolation risk.
+- ADR: 0024 (written at P1-14 with the function list)
+
+### P1-04 Roles and permission matrix (`packages/domain`, pure)
+
+- Status: todo
+- Description: Admin, Program Manager, Finance, Viewer, with a rule per named action. No I/O, no clock.
+- Acceptance: unit tests for every role and action; an unknown action is denied.
+- Depends on: none
+
+### P1-05 `apps/api` skeleton
+
+- Status: todo
+- Description: Express 5, typed config, Zod validation, OpenAPI from the same schemas, request id, error shape, a logger that redacts tokens, cookies and emails.
+- Acceptance: health route, 404 and error tests, a log-scan test that no token string appears.
+- Depends on: P1-02
+
+### P1-06 Auth integration
+
+- Status: todo
+- Description: Better Auth mounted before body parsing; cookie or bearer sessions, 7 days sliding; all sessions revoked on password change; explicit CSRF and `trustedOrigins`; rate limits on sign-in; failed sign-ins logged without emails, passwords or tokens. On hosted, sign-up requires a valid invitation, enforced on the server.
+- Acceptance: sign-up (open locally, invitation-gated on hosted, tested both ways), sign-in, sign-out, bearer revoke, expired session, wrong password (generic error), rate-limit tests.
+- Depends on: P1-01, P1-05
+
+### P1-07 Organizations and members
+
+- Status: todo
+- Description: endpoints for me, my organizations, list members, change role and remove member. The organization comes from the request header only (no switch endpoint; switching is a client action).
+- Acceptance: another organization's ids return 404; removal and role changes take effect on the next request; two simultaneous requests cannot remove or demote the last two Admins (concurrency test).
+- Depends on: P1-03, P1-04, P1-06
+
+### P1-08 Invitations
+
+- Status: todo
+- Description: an Admin creates, lists and revokes invitations. Token is 256-bit random, only its hash is stored, single use, 7-day expiry, shown once. Preview masks the invited email. Preview and accept are rate-limited.
+- Acceptance: expired, reused, revoked, wrong-email (case-insensitive) and already-member cases; two simultaneous accepts of one invitation (one wins); token never logged; the "emails are not verified, the link is the proof" limit is documented.
+- Depends on: P1-07
+
+### P1-09 Admin reset links (no email)
+
+- Status: todo
+- Description: an Admin requests a reset for a member who belongs to no other organization. Prefer returning the link once in the response and storing only metadata. If the token must be stored, the task explains why and where the encryption key lives.
+- Acceptance: the single-organization rule is rechecked when the link is used; open links are cancelled when the person joins another organization; the public reset route never creates a usable link; a refusal does not reveal that the person belongs to another organization; every link created is audited; no token in logs or audit.
+- Known limit (documented): an Admin could use the link themselves.
+- Depends on: P1-07, P1-06
+
+### P1-10 Audit log
+
+- Status: todo
+- Description: append-only (UPDATE and DELETE revoked, a raising trigger, a statement trigger for TRUNCATE). Before and after values for non-personal fields only (ADR 0015). Records membership, role, invitation and reset-link events.
+- Acceptance: update, delete and truncate fail.
+- Depends on: P1-03
+
+### P1-11 Isolation suite and bearer tests
+
+- Status: todo
+- Description: two organizations, every route and table, other organization's ids give 404, pooled-connection reuse, bearer issue, session extension and revoke.
+- Depends on: P1-07 to P1-10 (this is the phase exit test)
+
+### P1-12 Minimal web
+
+- Status: todo
+- Description: `apps/web` (no business logic): sign-in, sign-up with invitation, organization selection, members and invitations pages, same-origin proxy.
+- Acceptance: two browsers, two organizations, the other organization's ids give 404.
+- Depends on: P1-06 to P1-08
+
+### P1-13 Hosted check (run by the owner)
+
+- Status: todo
+- Description: the proof script gets an identity smoke test through both poolers (auth and tenant roles, sign-in, `withOrg`). Same method as before: secrets file outside the repo, agent sessions closed, whole file deleted after a pass.
+- Depends on: P1-11
+- Needs: the owner.
+
+### P1-14 Close-out
+
+- Status: todo
+- Description: ADR 0024 (identity data model and function list), ADR 0004 accepted or superseded, threat model, task.md, tester PASS, PR and CI.
+- Depends on: P1-12, P1-13
+
 ## Open notes
 
 - Decisions of 2026-12-30: ADRs 0002, 0003, 0005, 0006, 0010, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0022 accepted; 0015 (audit log keeps before and after values for non-personal fields), 0021 (images pinned by digest) and 0023 (rewritten) accepted with changes. Held as proposed: 0004 until the Phase 1 auth and RLS spike passes, 0008 until pg-boss works through a Supabase pooler mode (hosted proof), 0009 until the hosted proof passes, 0011 until the owner approves the worked examples.
@@ -213,5 +334,5 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Decision after the hosted proof: the owner accepted ADR 0008 (queue) and ADR 0009 (RLS). ADR 0004 (auth) and ADR 0011 (ledger) stay proposed.
 - Phase 1 note from the hosted proof: no named prepared statements through the Supabase transaction pooler. pg-boss works through both poolers.
 - The sandbox trial (`docs/sandbox-proposal.md`) is to be done once, for one hour at most, after Phase 0 is merged. It has not been done; it waits for the owner's go.
-- Phase 1 has not started and waits for the owner's approval of its tasks.
-- Phase 1 onward: tasks not yet defined. They are proposed and approved by the owner before each phase.
+- Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). Only P1-01 is being done now; P1-02 and later wait for the owner's approval after the P1-01 verdict.
+- Phase 2 onward: tasks not yet defined. They are proposed and approved by the owner before each phase.
