@@ -39,6 +39,7 @@ describe("route coverage of the real application", () => {
       { method: "GET", path: "/v1/auth/reset-password/:token" },
       { method: "GET", path: "/v1/health" },
       { method: "GET", path: "/v1/openapi.json" },
+      { method: "GET", path: "/v1/audit-log" },
     ]);
   });
 });
@@ -75,6 +76,7 @@ describe("with Better Auth mounted (P1-06)", () => {
         { method: "*", path: "/v1/auth/*splat" },
         { method: "GET", path: "/v1/health" },
         { method: "GET", path: "/v1/openapi.json" },
+        { method: "GET", path: "/v1/audit-log" },
       ]);
     } finally {
       await runtime.close();

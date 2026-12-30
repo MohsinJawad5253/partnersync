@@ -127,6 +127,67 @@ unset BOOTSTRAP_ADMIN_PASSWORD BOOTSTRAP_DATABASE_URL
 
 `createApp({ mountBeforeBody })` calls your function with the Express app after the request id, headers, request log and the blocked routes, and before `express.json()`. `compose.ts` mounts Better Auth there with `mountAuth`. Whatever is mounted there is not covered by the pipeline: it must be listed as an `ExternalRoute` in the coverage test (`AUTH_EXTERNAL_ROUTES`) and bring its own CSRF and rate limit. `GET /v1/auth/reset-password/:token` is answered with the generic 404 before that point (`src/routes/blocked.ts`), tested with a valid token.
 
+## Audit log (P1-10, ADR 0015)
+
+Every change to identity data writes an audit row in the same transaction. The table is append-only (migrations 0003 to 0005: no UPDATE, DELETE or TRUNCATE for any role, and triggers that raise `42501` for the owner). The code is in `src/audit/`.
+
+### How to write an event
+
+```ts
+await ctx.withOrg(async (tx) => {
+  await tx.query("update ..."); // the change
+  await writeAudit(tx, ctx.org, {
+    // its audit row, same tx
+    action: "member.role_changed",
+    entityType: "membership",
+    entityId: membershipId,
+    before: { membership_id: membershipId, user_id: userId, role: "viewer" },
+    after: { membership_id: membershipId, user_id: userId, role: "finance" },
+  });
+});
+```
+
+- Pass the transaction handle of `ctx.withOrg` and `ctx.org`. The actor and the organisation are stamped from `ctx.org` only. The event type has no actor or organisation field (a type test proves it), and row-level security also requires the organisation to be the one of the transaction.
+- Do not catch the error. If the audit insert fails, the transaction rolls back and the change is not saved. A route that changes data without calling `writeAudit` in the same transaction is a bug that review and the route's own test must catch; nothing detects it automatically.
+- `entityType` must be the one that belongs to the action (checked by type and at run time).
+
+### The catalogue
+
+Actions are listed in `@partnersync/contracts` (`AUDIT_ACTION_ENTITY`) and each has an allowlist in `src/audit/catalogue.ts`. The first three are written by the SQL functions and keep the exact strings of migration 0004.
+
+| Action                                  | Entity       | Written by                                           |
+| --------------------------------------- | ------------ | ---------------------------------------------------- |
+| `organization.created`                  | organization | `ps_identity.create_organization`                    |
+| `member.added`                          | membership   | `create_organization`, `accept_invitation`           |
+| `invitation.accepted`                   | invitation   | `ps_identity.accept_invitation`                      |
+| `member.role_changed`                   | membership   | the API (P1-07)                                      |
+| `member.removed`                        | membership   | the API (P1-07)                                      |
+| `invitation.created`                    | invitation   | the API (P1-08)                                      |
+| `invitation.revoked`                    | invitation   | the API (P1-08)                                      |
+| `invitation.revoked_creator_lost_admin` | invitation   | the API (P1-07, when an Admin is demoted or removed) |
+| `reset_link.created`                    | reset_link   | the API (P1-09)                                      |
+| `reset_link.used`                       | reset_link   | the API (P1-09)                                      |
+| `reset_link.cancelled`                  | reset_link   | the API (P1-09)                                      |
+
+To add an action: add it to `AUDIT_ACTION_ENTITY`, add its allowlist to `AUDIT_ALLOWLIST` (a type error and a test remind you), and add the row here.
+
+### The personal-data rule
+
+`before` and `after` hold non-personal fields only (ADR 0015): ids, roles, status words, expiry and revocation times, counts and flags. Never a name, an email, a phone number, a token, a password, a cookie or a note typed by a person. `writeAudit` throws a `TypeError` (before any SQL, with a message that never repeats a value) on:
+
+- a key that is not on the allowlist of that action;
+- a key whose name contains `email`, `name`, `token`, `password`, `secret`, `cookie`, `hash`, `authorization` or `phone`, even if someone listed it;
+- a value that looks like an email address or a long token (32 or more characters of the base64, base64url or hex alphabet), except in `uuid` and `userId` keys, which are checked by their own strict shape (a Better Auth user id is 32 random characters and is not secret);
+- a value of the wrong kind: every key has a kind (`uuid`, `userId`, a fixed list, `timestamp`, `count`, `flag`), and there is no free-text kind.
+
+ADR 0015 asks for one classification list in `packages/domain` and a test that fails for an unclassified field. That list does not exist yet (it needs the MOU and payment fields of later phases). For the identity phase the per-action allowlist above plays that role and is stricter: a key that is not listed is refused, and there is no free-text kind. When the domain list is built, the allowlist should be derived from it. A user id stays in old rows after a person is pseudonymised or removed (ADR 0015: the id is kept).
+
+### Reading it: `GET /v1/audit-log`
+
+Admin only (`audit_log.read`). Newest first, by `(created_at, id)`. Query: `limit` (default 50, 1 to 100), `cursor` (opaque: pass back `nextCursor`), `action` and `entityType` (both must be in the catalogue). The response is `{ items: [{ id, action, entityType, entityId, actorUserId, before, after, createdAt }], nextCursor }`, with `createdAt` in UTC at the stored microsecond. Errors: 400 (header, filter, limit or cursor not valid), 401, 403 (not an Admin), 404 (not a member).
+
+The cursor is the base64url of the last row's time and id. It is not signed, because it holds nothing secret: any well-formed cursor is accepted and can only choose where, in the caller's own organisation, the next page starts. It is bound as typed parameters next to a separate organisation filter and row-level security, so it cannot widen the query. Anything that is not the exact canonical encoding of a valid time and id is refused with 400.
+
 ## Logging (`src/logger.ts`)
 
 JSON lines on stdout. Fields named like `authorization`, `cookie`, `token`, `password`, `secret`, `email`, `session`, `databaseUrl` are replaced by `[redacted]`; strings are scrubbed for email-like text, `Bearer` values, credentials in URLs and runs of 24 or more token characters (UUIDs are kept). Bodies and query strings are never logged. A request is logged as method, route **pattern** (never the raw path, because some paths carry a token), status, duration and request id.
@@ -139,7 +200,7 @@ JSON lines on stdout. Fields named like `authorization`, `cookie`, `token`, `pas
 
 - `pnpm --filter @partnersync/api test`: unit tests, no database. They include the route coverage test (`src/routes/coverage.test.ts`), which walks the routes Express registered and fails when one is not declared, an `org` route has no permission, or a route has no explicit marking, and the log scan (`src/log-scan.test.ts`).
   P1-06 adds: `auth/create-auth.test.ts` (every ADR 0004 condition read off the options object), `auth/endpoints.test.ts` (the endpoint allowlist against the installed library), `auth/mount.test.ts` (rate limit, CSRF, body rules and failure log with a fake Better Auth), `auth/session-resolver.test.ts`, `auth/bootstrap-scope.test.ts`, `start.test.ts` (the application refuses to start with production and open sign-up, a short secret and so on) and `bootstrap.test.ts` (input handling).
-- `pnpm test:db`: `src/membership.db.test.ts` runs the default membership resolver against the local Postgres, direct and through PgBouncer. It uses the throwaway-database fixture of `packages/db`. P1-06 adds, all with the real Better Auth against a migrated throwaway database: `auth/auth.http.db.test.ts` (sign-up, sign-in with cookie and bearer, get-session, sign-out, revocation, expired and sliding sessions, wrong password, CSRF, password change, reset tokens, the blocked `GET /reset-password/:token` with a valid token, rate limits; direct and through the pooler), `auth/signup-gate.db.test.ts` (invitation mode: valid, missing, wrong, expired, revoked, used and mismatching invitations, fail-closed), `auth/schema.db.test.ts` (the committed SQL equals the CLI output) and `bootstrap.db.test.ts` (the bootstrap script, and HTTP cannot open the gate).
+- `pnpm test:db`: `src/membership.db.test.ts` runs the default membership resolver against the local Postgres, direct and through PgBouncer. It uses the throwaway-database fixture of `packages/db`. P1-06 adds, all with the real Better Auth against a migrated throwaway database: `auth/auth.http.db.test.ts` (sign-up, sign-in with cookie and bearer, get-session, sign-out, revocation, expired and sliding sessions, wrong password, CSRF, password change, reset tokens, the blocked `GET /reset-password/:token` with a valid token, rate limits; direct and through the pooler), `auth/signup-gate.db.test.ts` (invitation mode: valid, missing, wrong, expired, revoked, used and mismatching invitations, fail-closed), `auth/schema.db.test.ts` (the committed SQL equals the CLI output) and `bootstrap.db.test.ts` (the bootstrap script, and HTTP cannot open the gate). P1-10 adds `audit/audit-log.db.test.ts` (the endpoint for all four roles, a non-member and a signed-out caller, two organisations, pagination, tampered cursors, rollback of the change when the audit row fails, append-only through the API's database handle; direct and through the pooler) and the unit tests `audit/write.test.ts` and `audit/read.test.ts`.
 
 ## Sources checked (2026-12-30)
 

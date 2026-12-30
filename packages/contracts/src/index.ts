@@ -3,6 +3,8 @@
 // Zod 4.6.7. Source for the API used here (z.enum, z.object, z.infer): https://zod.dev/api (checked 2026-12-30).
 import { z } from "zod";
 
+export * from "./audit.js";
+
 /** The only place the API reads the organisation from (ADR 0025, step 2). Never the path, the query or the body. */
 export const ORGANIZATION_HEADER = "X-Organization-Id";
 
