@@ -9,7 +9,7 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test && node --test tools/rls-proof/redact.test.mjs tools/lint-rules.test.mjs tools/permission-matrix.test.mjs",
+    "test": "turbo run test && node --test tools/rls-proof/redact.test.mjs tools/identity-proof/*.test.mjs tools/lint-rules.test.mjs tools/permission-matrix.test.mjs",
     "test:db": "turbo run test:db",
     "lint": "eslint .",
     "format": "prettier --write .",
