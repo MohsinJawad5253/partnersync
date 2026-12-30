@@ -58,7 +58,7 @@ jobs:
           LOCAL_APP_DATABASE_URL: postgres://partnersync_app:app-dev-only@127.0.0.1:54322/partnersync
       # P1-02: the pooler twin runs in CI only as a test double. Hosted uses Supabase's own pooler. The image is pinned
       # by digest (same as docker-compose.yml). `--network host` lets it reach the Postgres service on 127.0.0.1:54322.
-      # Unverified until the pull request runs this step.
+      # Ran on GitHub in pull request 3 (merge commit 9887ed7) and passed, on the pull request and on main.
       - name: Start the pooler twin
         run: |
           docker run -d --name pgbouncer --network host \

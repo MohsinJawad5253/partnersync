@@ -85,8 +85,10 @@ export async function seedResetLink(
   membershipId: string,
 ): Promise<string> {
   const { rows } = await fx.admin<{ id: string }>(
-    `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at)
-     values ($1, $2, 'seed', now() + interval '1 day') returning id`,
+    // token_hash (0007) is the SHA-256 of a random text, so every seeded link has its own.
+    `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at, token_hash)
+     values ($1, $2, 'seed', now() + interval '1 day', sha256(convert_to(gen_random_uuid()::text, 'UTF8')))
+     returning id`,
     [orgId, membershipId],
   );
   return rows[0]?.id ?? "";

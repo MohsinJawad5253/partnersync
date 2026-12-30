@@ -220,19 +220,19 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-02 Database foundation: roles, migrations, driver wrapper, pooler twin
 
-- Status: testing (built; unit tests, `pnpm test:db` and `pnpm check` pass locally; the tester must check the exact SHA)
+- Status: verified (tester PASS on a1eef254e6be0830ce1c98d5526d267bed35898f for every command, and a docs-only recheck PASS on 10382cca64bd1f23187a31fe78581d7f90b9c473; merged as pull request 3, merge commit 9887ed7, and all 4 CI checks passed on the pull request and on main, including the pooler start and `pnpm test:db` in the `database` job on GitHub)
 - Description: roles (migration, `partnersync_auth`, `partnersync_app`, non-login `partnersync_definer`), `packages/db` with hand-written SQL migrations, the only `pg` import, a `withOrg` transaction helper, PgBouncer in Compose (image from P1-01, pinned by digest).
 - Acceptance: migrations run locally and in CI as a non-superuser role with CREATEROLE, to match Supabase; tests cover role creation, SET ROLE, function ownership and a second run on an existing database; `pnpm check` and the RLS proof still pass; a named statement fails through the pooler twin and our wrapper never sends one.
   - The pinned PgBouncer image is used for local and CI only, never hosted (Supabase has its own pooler).
   - Strict pooler checks replace the two weak spike checks: the exact SQLSTATE of each failure is asserted (named prepared statement, wrong password), and the test proves that traffic really goes through the pooler with PgBouncer's admin console (`SHOW CLIENTS` and `SHOW POOLS` list the test's own connection only while it is pooled) and by backend multiplexing (12 clients, at most the pool size of backends). The client address is only logged, because in CI the pooler runs with `--network host` and the pooled and direct addresses may be the same.
   - Database tests live in `*.db.test.ts` files, run with `pnpm test:db` and in the CI `database` job. `pnpm check` stays free of Docker.
 - Depends on: P1-01 pass
-- Risks: image trust, extra CI minutes, CI change is untested until the pull request runs (the pooler start in the workflow is unverified until then).
+- Risks: image trust, extra CI minutes. The CI change was untested until pull request 3 ran it; it passed there on GitHub (`--network host` on the Linux runner included).
 - Built: `packages/db` (wrapper, migration runner, CLI, `0001_roles_and_schemas.sql`), `tools/db-dev/setup.mjs`, `test:db` wiring, ESLint rules for `pg` and `.prepare()` with `tools/lint-rules.test.mjs`. Observed SQLSTATEs through the pooler twin: named statement on another backend `26000`; wrong password through PgBouncer `08P01` ("SASL authentication failed", Postgres direct gives `28P01`).
 
 ### P1-03 Identity schema, RLS and functions
 
-- Status: testing (built on 3acaa9a, 2165ea4, 3f57323 and, for migration 0005 and its tests, f80c143; ADR 0024 function list committed first in db591f8; `pnpm test:db` (151 tests across 10 files) and `pnpm check` pass locally; the owner accepted ADR 0024 on 2026-12-30; CI on the pull request decides)
+- Status: verified (built on 3acaa9a, 2165ea4, 3f57323 and, for migration 0005 and its tests, f80c143; ADR 0024 function list committed first in db591f8; `pnpm test:db` (151 tests across 10 files) and `pnpm check` pass locally; the owner accepted ADR 0024 on 2026-12-30; tester PASS as for P1-02; merged in pull request 3 (9887ed7) with all 4 CI checks green)
 - Description: organizations, memberships (one role per organization), invitations (token hash only), reset-link metadata, the allowlist for Better Auth tables, and the narrow functions of ADR 0009.
 - Acceptance:
   - Every tenant table has `organization_id`, FORCE RLS and a policy; CI introspection fails otherwise unless the table is in `rls-allowlist.json` (CODEOWNERS asks for the owner's review; advisory).
@@ -246,25 +246,25 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Tests: introspection, per-function tests with foreign ids, reused-connection tests.
 - Risks: function mistakes are the largest isolation risk.
 - ADR: 0024 (the function list is written first, in this task; P1-14 only completes it)
-- Evidence (builder report; a full tester run on a1eef25 passed every command, a database probe of 109 checks included): migrations 0002 to 0005 run as the non-superuser migrator and a second run applies nothing (also rehearsed against a new empty Postgres container); RLS, grants, constraints, `audit_log` append-only and every function tested with another organisation's ids; concurrency tests for `accept_invitation`; `checkRlsInventory` and `checkFunctionInventory` pass on the migrated database and have negative tests; `.github/CODEOWNERS` added for `rls-allowlist.json` (it requests the owner's review; whether it blocks a merge depends on the branch protection rule). Details and the order of the `accept_invitation` checks are in ADR 0024.
+- Evidence (builder report; a full tester run on a1eef25 passed every command, a database probe of 109 checks included): migrations 0002 to 0005 run as the non-superuser migrator and a second run applies nothing (the main session also rehearsed the `database` job steps against a new empty Postgres container on a Mac: first apply of 0001 to 0005 through the CLI, a second run applying nothing, 151 tests; the tester did not repeat this, and the same steps then passed on GitHub in pull request 3); RLS, grants, constraints, `audit_log` append-only and every function tested with another organisation's ids; concurrency tests for `accept_invitation`; `checkRlsInventory` and `checkFunctionInventory` pass on the migrated database and have negative tests; `.github/CODEOWNERS` added for `rls-allowlist.json` (it requests the owner's review; whether it blocks a merge depends on the branch protection rule). Details and the order of the `accept_invitation` checks are in ADR 0024.
 
 ### P1-04 Roles and permission matrix (`packages/domain`, pure)
 
-- Status: testing (built on c9a711a and 5534ac1; 60 domain tests and 3 database tests pass locally; the owner approved the matrix on 2026-12-30 with the change that Viewer has no `report.export`; CI on the pull request decides)
+- Status: verified (built on c9a711a and 5534ac1; 60 domain tests and 3 database tests pass locally; the owner approved the matrix on 2026-12-30 with the change that Viewer has no `report.export`; tester PASS as for P1-02; merged in pull request 3 (9887ed7) with all 4 CI checks green)
 - Description: Admin, Program Manager, Finance, Viewer, with a rule per named action. No I/O, no clock.
 - Acceptance: unit tests for every role and action; an unknown action is denied; the role list equals the roles allowed by the database check constraint (a test in `packages/db`). The owner approved the matrix on 2026-12-30 with changes. The identity actions are final for Phase 1; the MOU, funder, project, finance, obligation, alert, dashboard, report, search and privacy actions are provisional and are shown again in the phase that builds them. The matrix and its rules are in `docs/permission-matrix.md` (generated table, checked by a test).
 - Depends on: none
 
 ### P1-05 `apps/api` skeleton
 
-- Status: todo
+- Status: testing (built on a7f2c59: `apps/api`, `packages/contracts`, config, logger with redaction, request id, error shape, declared routes with a coverage test, CSRF by Origin, in-memory rate limiter, OpenAPI; tester not yet run on the final commit)
 - Description: Express 5, typed config, Zod validation, OpenAPI from the same schemas, request id, error shape, a logger that redacts tokens, cookies and emails.
 - Acceptance: health route, 404 and error tests, a log-scan test that no token string appears.
 - Depends on: P1-02
 
 ### P1-06 Auth integration
 
-- Status: todo
+- Status: testing (built on 14869ec: Better Auth 1.7.32 with the ADR 0004 conditions asserted by tests, five HTTP auth endpoints behind a deny-by-default gate, invitation-gated sign-up with a masked-email comparison, bootstrap script, password change revokes all sessions; tester not yet run on the final commit)
 - Description: Better Auth mounted before body parsing; cookie or bearer sessions, 7 days sliding; all sessions revoked on password change; explicit CSRF and `trustedOrigins`; rate limits on sign-in; failed sign-ins logged without emails, passwords or tokens. On hosted, sign-up requires a valid invitation, enforced on the server.
 - Acceptance: sign-up (open locally, invitation-gated on hosted, tested both ways), sign-in, sign-out, bearer revoke, expired session, wrong password (generic error), rate-limit tests.
   - ADR 0004 conditions: a configuration test fails if `bearer({ requireSignature: true })`, `verification.storeIdentifier: "hashed"`, `database.transaction: true`, cookie cache off or an unset `advanced.backgroundTasks.handler` change. The auth secret must be at least 32 random bytes or the application refuses to start, and it is never read from the database or the repository.
@@ -275,7 +275,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-07 Organizations and members
 
-- Status: todo
+- Status: testing (built on 218dffe with migration 0006 and fixed on d3c9591: six routes, race-safe last-Admin guard, pending invitations and open reset links of a removed or demoted Admin cancelled with audit rows, one `reset_link.cancelled` row per open link of a removed member; tester not yet run on the final commit)
 - Description: endpoints for me, my organizations, list members, change role and remove member. The organization comes from the request header only (no switch endpoint; switching is a client action).
 - Acceptance: another organization's ids return 404; removal and role changes take effect on the next request; two simultaneous requests cannot remove or demote the last two Admins (concurrency test).
   - Removing or demoting an Admin revokes the pending invitations that person created, in the same transaction, with audit rows. Tested.
@@ -284,7 +284,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-08 Invitations
 
-- Status: todo
+- Status: testing (built on 051ff00, no migration: create, list, revoke, preview, accept; `already_accepted` re-checks the membership; full flow test over HTTP; tester not yet run on the final commit)
 - Description: an Admin creates, lists and revokes invitations. Token is 256-bit random, only its hash is stored, single use, 7-day expiry, shown once. Preview masks the invited email. Preview and accept are rate-limited.
 - Acceptance: expired, reused, revoked, wrong-email (case-insensitive) and already-member cases; two simultaneous accepts of one invitation (one wins); token never logged; the "emails are not verified, the link is the proof" limit is documented. The sign-up hook only checks that the invitation is valid and matches the email; `accept_invitation` consumes it. Test: sign-up succeeds, acceptance fails (for example the invitation was revoked in between), and the person can sign in and retry.
   - `already_accepted` never grants access by itself: someone who was removed from an organization and reopens an old link must still get 404 for that organization (the API checks the current membership with `get_membership`). Tested.
@@ -292,7 +292,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-09 Admin reset links (no email)
 
-- Status: todo
+- Status: testing (built on 9e47ab2 with migration 0007 and fixed on 7ea8a09: create and use routes, token bound by hash, use claims first and fails closed (`reset_link.claimed`, then `reset_link.used` or `reset_link.failed`; a claimed row with no used row means the outcome is unknown), cancellation when the person joins another organisation and when the creator is removed or demoted; tester not yet run on the final commit)
 - Description: an Admin requests a reset for a member who belongs to no other organization. Prefer returning the link once in the response and storing only metadata. If the token must be stored, the task explains why and where the encryption key lives.
 - Acceptance: the single-organization rule is rechecked when the link is used; open links are cancelled when the person joins another organization; the public reset route never creates a usable link; a refusal does not reveal that the person belongs to another organization; every link created is audited; no token in logs or audit.
 - ADR 0004 conditions: our own reset page and endpoint do these rechecks; the token never reaches server logs or Referer headers (no-referrer on the page; tested).
@@ -301,7 +301,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-10 Audit log
 
-- Status: todo
+- Status: testing (built on c3d17a7: `writeAudit` helper with a closed catalogue and personal-data checks, `GET /v1/audit-log` with cursor paging; tester not yet run on the final commit)
 - Description: append-only (UPDATE and DELETE revoked, a raising trigger, a statement trigger for TRUNCATE). Before and after values for non-personal fields only (ADR 0015). Records membership, role, invitation and reset-link events.
 - Acceptance: update, delete and truncate fail. The table and its triggers are created in P1-03; this task adds the read endpoint and event coverage for roles, invitations and reset links.
 - Depends on: P1-03
@@ -360,5 +360,5 @@ Every later task that touches these areas carries the rules in its own acceptanc
 - Decision after the hosted proof: the owner accepted ADR 0008 (queue) and ADR 0009 (RLS). ADR 0004 (auth) and ADR 0011 (ledger) stay proposed (superseded for ADR 0004: ADR 0004 accepted on 2026-12-30).
 - Phase 1 note from the hosted proof: no named prepared statements through the Supabase transaction pooler. pg-boss works through both poolers.
 - The sandbox trial (`docs/sandbox-proposal.md`) is to be done once, for one hour at most, after Phase 0 is merged. It has not been done; it waits for the owner's go.
-- Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). P1-01 was verified on 2026-12-30 and the owner approved P1-02, P1-03 and P1-04 (built, in testing); P1-05 and later wait for the owner's approval after pull request A.
+- Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). P1-01 to P1-04 are verified; pull request A was merged as PR 3 (merge commit 9887ed7) with all 4 CI checks green. The owner approved P1-05 to P1-10 for pull request B (branch `phase-1/identity-api`, order P1-05, P1-06, P1-10, P1-07, P1-08, P1-09); P1-11 and P1-12 wait for the owner's approval after pull request B.
 - Phase 2 onward: tasks not yet defined. They are proposed and approved by the owner before each phase.

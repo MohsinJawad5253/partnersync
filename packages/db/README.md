@@ -10,6 +10,8 @@ The only package that imports `pg`. It holds the database wrapper (`createDb`: `
 - Migration files are `migrations/NNNN_name.sql`. Role names are placeholders `{{app_role}}`, `{{auth_role}}`, `{{definer_role}}`. Never edit a migration that has been applied: add a new one. The checksum is of the file text before substitution.
 - No passwords, URLs or secrets in a migration. Passwords for login roles are set outside the migrations.
 
+- `createAuthDatabase({ connectionString, max? })` (`src/auth-database.ts`, P1-06) is the pool Better Auth uses, as the auth role. Better Auth needs a Kysely dialect around a pg pool (the only way to put its tables in `ps_auth`), so this package builds the pool and the dialect and `apps/api` never imports `pg` or `kysely`. Kysely sends every query unnamed, so the pooler rules above hold; `src/auth-database.db.test.ts` runs it directly and through the PgBouncer twin (a transaction, 30 concurrent parameterised queries, a rollback, permission denied on the tenant tables). Keep its `max` at or below the pooler's pool size.
+
 ## Run it locally
 
 ```sh
@@ -28,6 +30,10 @@ node tools/db-dev/local-grants.mjs    # local development only, after the migrat
 ## Identity schema (P1-03, ADR 0024)
 
 Migrations `0002` to `0005` hold the Better Auth tables (`ps_auth`), the identity tables with row-level security (`ps_app`), the `ps_identity` functions and, in `0005`, two tighter grants: nobody (not even the owner) holds UPDATE, DELETE or TRUNCATE on `audit_log`, so an attempt fails with SQLSTATE 42501, and the definer may update only `accepted_at` and `accepted_by_user_id` on `invitations`. Every function is `SECURITY DEFINER`, owned by `partnersync_definer`, has a fixed `search_path` and no PUBLIC execute. The full list, with inputs, results, who may execute each one and the tables it touches, is in `decisions/0024-identity-data-model.md`:
+
+Migration `0006_member_grants.sql` (P1-07, ADR 0025) adds, for the app role only and always with a row policy limited to the organisation of the transaction: `UPDATE (role)` and `DELETE` on `memberships`, `UPDATE (revoked_at)` on `invitations`, and it changes the foreign key `reset_links_membership_fk` to `ON DELETE CASCADE` (the history is kept in the audit log). No function is added.
+
+Migration `0007_reset_link_grants.sql` (P1-09, ADR 0025) adds the column `reset_links.token_hash bytea not null` (32 bytes, unique; the table was empty everywhere because no code could write to it before) and gives the app role `INSERT` and `UPDATE (used_at, cancelled_at)` on `reset_links`, each with a row policy limited to the organisation of the transaction. There is no `DELETE` (rows go only with the membership, 0006). No function is added.
 
 - `list_my_memberships(user)`, `get_membership(user, organization)`, `list_org_members(user, organization)`, `preview_invitation(token_hash)`, `accept_invitation(token_hash, user)`: executable by the app role.
 - `create_organization(user, name)`: executable by the migration role only (the bootstrap script). `tools/db-dev/local-grants.mjs` also grants it to the app role on a local database so that development is easy. Hosted never runs that script.

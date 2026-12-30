@@ -1,3 +1,5 @@
+export { createAuthDatabase } from "./auth-database.js";
+export type { AuthDatabase, AuthDatabaseOptions } from "./auth-database.js";
 export { createDb, createDbFromPool } from "./db.js";
 export type { Db, DbOptions, PoolLike, ClientLike, QueryResult, Row, Tx, Values } from "./db.js";
 export {
