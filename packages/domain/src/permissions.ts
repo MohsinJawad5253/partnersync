@@ -1,11 +1,27 @@
 // Roles and the permission matrix (P1-04). Pure: no I/O, no clock, no randomness.
 //
-// Source: docs/domain.md (Roles), plan.md section 4 and assumption A5. Choices that go beyond those texts, proposed
-// to the owner (the owner approves the matrix before the pull request):
+// Source: docs/domain.md (Roles), plan.md section 4 and assumption A5. The owner approved the matrix on 2026-12-30,
+// including these four choices that go beyond those texts:
 //   - member.list is admin only (the member list shows people's details).
 //   - mou.activate is admin and program_manager.
 //   - finance.view is not for viewer (money figures are for admin, program_manager and finance).
 //   - writeoff.create is admin only.
+// report.export is not for viewer either.
+//
+// Status of the rows (docs/permission-matrix.md):
+//   - FINAL for Phase 1: the identity actions (org.*, member.*, invitation.*, reset_link.create, audit_log.read).
+//   - PROVISIONAL: the mou, funder, project, finance, obligation, alert, dashboard, report, search and privacy
+//     actions. They are shown to the owner again in the phase that builds them.
+//
+// Rules that go with the matrix (the API enforces them in the phase that builds each feature):
+//   (a) A viewer may see the terms written in an MOU, including agreed amounts, but not invoices, payments,
+//       balances or write-offs. Dashboards, reports, alerts and search must filter by finance.view on the server.
+//       A page permission such as dashboard.view alone never grants finance data.
+//   (b) mou.activate requires both the financial and the non-financial approvals to be complete. The server checks
+//       this (Phase 3), not this table.
+//   (c) One admin may do both approvals. This is an accepted limit for small teams; the audit log records who did
+//       each.
+//
 // The API enforces this matrix on every route. Row-level security (ADR 0009) is a separate, second check.
 
 export const ROLES = Object.freeze(["admin", "program_manager", "finance", "viewer"] as const);
@@ -114,7 +130,7 @@ export const PERMISSIONS: Readonly<Record<Action, readonly Role[]>> = Object.fre
   "recommendation.acknowledge": ADMIN_PM,
   "dashboard.view": ALL,
   "report.view": ALL,
-  "report.export": ALL,
+  "report.export": ADMIN_PM_FIN,
   "search.ask": ALL,
   "privacy.export": ADMIN,
   "privacy.erase": ADMIN,

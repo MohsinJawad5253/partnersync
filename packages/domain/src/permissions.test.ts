@@ -47,7 +47,7 @@ const EXPECTED: Record<string, [boolean, boolean, boolean, boolean]> = {
   "recommendation.acknowledge": [Y, Y, N, N],
   "dashboard.view": [Y, Y, Y, Y],
   "report.view": [Y, Y, Y, Y],
-  "report.export": [Y, Y, Y, Y],
+  "report.export": [Y, Y, Y, N],
   "search.ask": [Y, Y, Y, Y],
   "privacy.export": [Y, N, N, N],
   "privacy.erase": [Y, N, N, N],
@@ -57,7 +57,6 @@ const ROLE_ORDER = ["admin", "program_manager", "finance", "viewer"] as const;
 const VIEWER_ACTIONS = [
   "dashboard.view",
   "report.view",
-  "report.export",
   "search.ask",
   "org.view",
   "mou.view",
@@ -168,6 +167,20 @@ describe("invariants", () => {
   it("viewer may do exactly the read-only actions", () => {
     const allowed = ACTIONS.filter((a) => can("viewer", a));
     expect([...allowed].sort()).toEqual([...VIEWER_ACTIONS].sort());
+    expect(allowed).toHaveLength(9);
+  });
+  it("viewer gets no finance, export or write action (owner decision 2026-12-30)", () => {
+    for (const a of ["finance.view", "report.export", "invoice.manage", "payment.record"]) {
+      expect(can("viewer", a), a).toBe(false);
+    }
+  });
+  it("each role has the approved number of actions", () => {
+    expect(ROLES.map((r) => [r, actionsAllowedFor(r).length])).toEqual([
+      ["admin", 37],
+      ["program_manager", 19],
+      ["finance", 16],
+      ["viewer", 9],
+    ]);
   });
   it("these groups are admin only", () => {
     const adminOnly = ACTIONS.filter(
