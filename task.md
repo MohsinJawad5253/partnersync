@@ -232,7 +232,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-03 Identity schema, RLS and functions
 
-- Status: todo
+- Status: testing (built on 3acaa9a, 2165ea4 and 3f57323; ADR 0024 function list committed first in db591f8; unit tests, `pnpm test:db` (149 tests across 10 files with P1-04) and `pnpm check` pass locally; the tester must check the exact SHA)
 - Description: organizations, memberships (one role per organization), invitations (token hash only), reset-link metadata, the allowlist for Better Auth tables, and the narrow functions of ADR 0009.
 - Acceptance:
   - Every tenant table has `organization_id`, FORCE RLS and a policy; CI introspection fails otherwise unless the table is in `rls-allowlist.json` (CODEOWNERS review).
@@ -246,10 +246,11 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Tests: introspection, per-function tests with foreign ids, reused-connection tests.
 - Risks: function mistakes are the largest isolation risk.
 - ADR: 0024 (the function list is written first, in this task; P1-14 only completes it)
+- Evidence (builder report, not yet tester-verified): migrations 0002 to 0004 run as the non-superuser migrator and a second run applies nothing; RLS, grants, constraints, `audit_log` append-only and every function tested with another organisation's ids; concurrency tests for `accept_invitation`; `checkRlsInventory` and `checkFunctionInventory` pass on the migrated database and have negative tests; `.github/CODEOWNERS` added for `rls-allowlist.json` (it requests the owner's review; whether it blocks a merge depends on the branch protection rule). Details and the order of the `accept_invitation` checks are in ADR 0024.
 
 ### P1-04 Roles and permission matrix (`packages/domain`, pure)
 
-- Status: todo
+- Status: testing (built on c9a711a; 58 domain tests and 3 database tests pass locally; the owner approves the matrix before the pull request; the tester must check the exact SHA)
 - Description: Admin, Program Manager, Finance, Viewer, with a rule per named action. No I/O, no clock.
 - Acceptance: unit tests for every role and action; an unknown action is denied; the role list equals the roles allowed by the database check constraint (a test in `packages/db`). The full role and action matrix is shown to the owner for approval before the pull request.
 - Depends on: none
