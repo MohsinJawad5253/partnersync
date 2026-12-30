@@ -278,6 +278,8 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Status: todo
 - Description: endpoints for me, my organizations, list members, change role and remove member. The organization comes from the request header only (no switch endpoint; switching is a client action).
 - Acceptance: another organization's ids return 404; removal and role changes take effect on the next request; two simultaneous requests cannot remove or demote the last two Admins (concurrency test).
+  - Removing or demoting an Admin revokes the pending invitations that person created, in the same transaction, with audit rows. Tested.
+  - `list_org_members` only checks membership, so the API must enforce `member.list` itself. Tested: a Program Manager, a Finance user and a Viewer are refused.
 - Depends on: P1-03, P1-04, P1-06
 
 ### P1-08 Invitations
@@ -285,6 +287,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Status: todo
 - Description: an Admin creates, lists and revokes invitations. Token is 256-bit random, only its hash is stored, single use, 7-day expiry, shown once. Preview masks the invited email. Preview and accept are rate-limited.
 - Acceptance: expired, reused, revoked, wrong-email (case-insensitive) and already-member cases; two simultaneous accepts of one invitation (one wins); token never logged; the "emails are not verified, the link is the proof" limit is documented. The sign-up hook only checks that the invitation is valid and matches the email; `accept_invitation` consumes it. Test: sign-up succeeds, acceptance fails (for example the invitation was revoked in between), and the person can sign in and retry.
+  - `already_accepted` never grants access by itself: someone who was removed from an organization and reopens an old link must still get 404 for that organization (the API checks the current membership with `get_membership`). Tested.
 - Depends on: P1-07
 
 ### P1-09 Admin reset links (no email)
@@ -328,6 +331,15 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Status: todo
 - Description: ADR 0024 (identity data model and function list), ADR 0004 accepted or superseded, threat model, task.md, tester PASS, PR and CI.
 - Depends on: P1-12, P1-13
+
+## Standing acceptance rules for later phases (owner, 2026-12-30)
+
+Every later task that touches these areas carries the rules in its own acceptance criteria and tests them with each role. The rules are also in `docs/permission-matrix.md`.
+
+1. Finance data: a Viewer may see terms written in an MOU, including agreed amounts, but not invoices, payments, balances or write-offs. Dashboards, reports, alerts and search filter by `finance.view` on the server. A page permission alone never grants finance data.
+2. `mou.activate` requires both the financial and the non-financial approvals to be complete, checked on the server (Phase 3).
+3. One Admin may do both approvals. This is an accepted limit for small teams, and the audit log records who did each.
+4. The identity actions of the permission matrix are final for Phase 1. The MOU, funder, project, finance, obligation, alert, dashboard, report, search and privacy actions are provisional: they are shown to the owner again in the phase that builds them.
 
 ## Open notes
 
