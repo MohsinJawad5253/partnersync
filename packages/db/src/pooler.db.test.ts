@@ -4,7 +4,13 @@ import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "./db.js";
-import { createFixture, requireServices, type Fixture } from "./test-support/fixture.js";
+import {
+  ADMIN_URL,
+  POOLER_PORT,
+  createFixture,
+  requireServices,
+  type Fixture,
+} from "./test-support/fixture.js";
 
 const POOL_SIZE = 5;
 const CLIENTS = 12;
@@ -106,15 +112,66 @@ describe("authentication through the pooler", () => {
 });
 
 describe("the traffic really goes through the pooler", () => {
-  it("shows a different client address to Postgres than a direct connection does", async () => {
+  // PgBouncer's admin console (database `pgbouncer`, user postgres) lists the clients and pools it serves. The
+  // console speaks only the simple query protocol, so these commands are sent as plain text with no values. This
+  // connection lives in the test only; product code goes through createDb.
+  async function adminShow(command: string): Promise<Record<string, unknown>[]> {
+    const url = new URL(ADMIN_URL);
+    url.port = String(POOLER_PORT);
+    url.pathname = "/pgbouncer";
+    const admin = await connect(url.toString());
+    try {
+      return (await admin.query(command)).rows;
+    } finally {
+      await admin.end();
+    }
+  }
+
+  const mine = (rows: Record<string, unknown>[]) =>
+    rows.filter((r) => r.user === fx.roles.app && r.database === fx.dbName);
+
+  it("lists the throwaway user and database as a PgBouncer client and pool only while a pooled connection is open", async () => {
+    // A direct connection with the same user and database does not appear in PgBouncer at all.
+    const viaDirect = await connect(direct);
+    try {
+      await viaDirect.query("select 1");
+      expect(mine(await adminShow("SHOW CLIENTS"))).toHaveLength(0);
+      // Earlier tests in this file may have left an empty pool row for this user and database; it has no clients.
+      const idle = mine(await adminShow("SHOW POOLS"));
+      expect(idle.map((p) => Number(p.cl_active) + Number(p.cl_waiting))).toEqual(
+        idle.map(() => 0),
+      );
+
+      const viaPooler = await connect(pooled);
+      try {
+        await viaPooler.query("select 1");
+        const clients = mine(await adminShow("SHOW CLIENTS"));
+        expect(clients).toHaveLength(1);
+        expect(clients[0]).toMatchObject({ type: "C", user: fx.roles.app, database: fx.dbName });
+        const pools = mine(await adminShow("SHOW POOLS"));
+        expect(pools).toHaveLength(1);
+        expect(pools[0]).toMatchObject({ pool_mode: "transaction" });
+        expect(Number(pools[0]?.cl_active) + Number(pools[0]?.cl_waiting)).toBe(1);
+        // The query was served by a server connection that PgBouncer owns.
+        const servers = ["sv_active", "sv_idle", "sv_used"].map((k) => Number(pools[0]?.[k]));
+        expect(servers.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1);
+      } finally {
+        await viaPooler.end();
+      }
+    } finally {
+      await viaDirect.end();
+    }
+  });
+
+  it("shows different client addresses to Postgres (informational only: they can match in CI)", async () => {
     const viaPooler = await connect(pooled);
     const viaDirect = await connect(direct);
     try {
       const a = await scalar<string | null>(viaPooler, "select inet_client_addr()::text");
       const b = await scalar<string | null>(viaDirect, "select inet_client_addr()::text");
+      console.log(`client address seen by Postgres: pooled ${a}, direct ${b}`);
       expect(a).not.toBeNull();
       expect(b).not.toBeNull();
-      expect(a).not.toBe(b);
     } finally {
       await viaPooler.end();
       await viaDirect.end();

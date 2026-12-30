@@ -28,4 +28,4 @@ pnpm test:db                          # database tests: migrations, ownership, w
 
 - `pnpm --filter @partnersync/db test` runs unit tests only (no Docker). `pnpm check` runs these.
 - `pnpm test:db` runs `*.db.test.ts`. Each file creates a throwaway database and roles with a random prefix such as `t7k3_` and drops them at the end. The tests fail (they never skip) when Postgres or the pooler cannot be reached. Leftovers from a crashed run are removed at the start of the next one.
-- The pooler tests use `LOCAL_POOLER_PORT` (default 6432). They assert exact SQLSTATE codes and prove that traffic goes through the pooler by client address and by backend count.
+- The pooler tests use `LOCAL_POOLER_PORT` (default 6432). They assert exact SQLSTATE codes and prove that traffic goes through the pooler by PgBouncer's admin console (SHOW CLIENTS and SHOW POOLS) and by backend count.
