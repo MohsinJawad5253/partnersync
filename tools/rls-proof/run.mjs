@@ -170,12 +170,17 @@ await admin.query(`
 const exists = await admin.query("select 1 from pg_roles where rolname = $1", [role]);
 const stmt = await admin.query("select format($1, $2::text, $3::text) as sql", [
   exists.rowCount
-    ? "alter role %I with login password %L nosuperuser nobypassrls nocreatedb nocreaterole noreplication"
+    ? // A non-superuser admin (as on Supabase) may not mention NOSUPERUSER and the like in ALTER ROLE.
+      // The "role is not powerful" check below still verifies the attributes.
+      "alter role %I with login password %L"
     : "create role %I with login password %L nosuperuser nobypassrls nocreatedb nocreaterole noreplication",
   role,
   password,
 ]);
 await admin.query(stmt.rows[0].sql);
+// A non-superuser admin needs membership in the role to create objects owned by it (the pg-boss schema).
+// Postgres 16 or later: the INHERIT and SET options are explicit.
+await admin.query(`grant ${pg.escapeIdentifier(role)} to current_user with inherit true, set true`);
 await admin.query(
   `grant usage on schema rls_proof to ${pg.escapeIdentifier(role)};
    grant select, insert, update, delete on rls_proof.items to ${pg.escapeIdentifier(role)};`,

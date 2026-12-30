@@ -121,11 +121,11 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-12 Supabase RLS proof
 
-- Status: blocked (needs the owner's free Supabase project; local part done)
+- Status: blocked (local part done. The owner's first hosted run FAILED at the pg-boss step; the script is fixed; the owner reruns it. The hosted proof has NOT passed.)
 - Description: prove on a free Supabase project that a custom role without BYPASSRLS can be created, logs in through the pooler, is blocked by RLS including reused connections, that the Data API roles have no grants, and that buckets are private. If it fails, stop and compare Neon.
 - Acceptance: the owner runs `node tools/rls-proof/run.mjs supabase --secrets-file <file outside the repo> --cleanup` in a normal terminal (steps in `docs/supabase-proof.md`) and it passes in session and transaction pooler modes, the Postgres major version is 17 like local, and pg-boss (ADR 0008) works through at least one pooler mode. The output is redacted (no URL, password, host or project reference) and the owner pastes it. Hosted values never enter the repository, `.env` or an agent session. After a pass the owner deletes the admin URL line from the secrets file.
 - Depends on: P0-04
-- Evidence: 2026-12-30: the proof now reads hosted values only from `--secrets-file` (refuses a path inside the repo or a group-readable file), prints everything through a redactor with a unit test, truncates the table between connection modes (a latent bug that would have failed the second hosted mode), checks the server major version, and checks pg-boss 12.43.0 (send, work, complete) through each connection mode. A simulated hosted run (the same local Postgres reached through the `--secrets-file` path, with the secrets file outside the repo) passed 27 of 27 with no secret in the output. Local run against Docker Postgres passed 15 of 15 checks (13 RLS checks plus the Postgres version and pg-boss checks) (role flags, own-org visibility, zero rows with no setting or an empty string on a reused single connection, no leak outside the transaction, WITH CHECK, cannot disable RLS, cannot become postgres). Hosted run not done: no account yet.
+- Evidence: FIRST HOSTED RUN FAILED (run by the owner in their own terminal against a free Supabase project). All 30 checks before the pg-boss step passed, then the pg-boss step stopped with `must be able to SET ROLE "partnersync_app"`. Cause: two bugs in `tools/rls-proof/run.mjs` that show only when the admin is not a superuser, as on Supabase. (1) `create schema pgboss_proof authorization <role>` needs the admin to be a member of that role; the script now runs `grant <role> to current_user with inherit true, set true` right after creating or altering the role (this syntax needs Postgres 16 or later; local and Supabase are 17). (2) On a rerun, `alter role ... nosuperuser ...` is refused for a non-superuser, so for an existing role the script now runs only `alter role %I with login password %L`; the "role is not powerful" check still verifies the attributes, and `create role` is unchanged. Reproduced and fixed locally with a non-superuser admin on local Postgres 17: the old script fails with the same message; the new script passes for a new role, for an existing role (second run), and with the superuser admin (15 of 15 local). **The hosted proof has not passed; the owner reruns it and sends the output.** Earlier: 2026-12-30: the proof now reads hosted values only from `--secrets-file` (refuses a path inside the repo or a group-readable file), prints everything through a redactor with a unit test, truncates the table between connection modes (a latent bug that would have failed the second hosted mode), checks the server major version, and checks pg-boss 12.43.0 (send, work, complete) through each connection mode. A simulated hosted run (the same local Postgres reached through the `--secrets-file` path, with the secrets file outside the repo) passed 27 of 27 with no secret in the output. Local run against Docker Postgres passed 15 of 15 checks (13 RLS checks plus the Postgres version and pg-boss checks) (role flags, own-org visibility, zero rows with no setting or an empty string on a reused single connection, no leak outside the transaction, WITH CHECK, cannot disable RLS, cannot become postgres). Hosted run not done: no account yet.
 - Commit: 9ee08f4
 - ADR: 0007, 0009
 
@@ -146,7 +146,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 - Description: shell-aware guard (quotes, `bash -c`, `eval`, heredocs, here-strings, `git -C/-c`, prefixes, chaining, substitution, variables; unsure means block), MCP tool rules, `docs/guardrails.md` stating it is a guardrail and protected main plus CI is the control, CLAUDE.md no-guesswork rule.
 - Acceptance (ADR 0023, rewritten 2026-12-30): the cases listed in `docs/guardrails.md` and `test-blocks.sh` are blocked and harmless text passes; the known limits (including S1 to S9 and N1 to N11) are documented with impact and the real control that covers each; the guard catches accidents and is not a security boundary. The real controls: no real secrets where agents run, `main` protected before any agent holds a GitHub token, CI as the deciding check, the owner's review and merge. The earlier stop rule is withdrawn.
 - Depends on: P0-06, P0-07
-- Evidence: first tester run on 251d9c3 returned FAIL (undocumented bypasses, path-normalisation bug, Read/Grep/Glob and MCP not hooked, `.env` globs). Fixed in the main session (builders cannot edit hooks by design). Second tester run (436f150) also FAILED (case-insensitive paths, stdin and function forms, wrapper options, `.env` readers, identity changes, writes inside the repository's hidden git folder). Round 3 fixes: 697 cases pass; the pre-push hook now checks commit identities. Remaining long-tail bypass classes are documented in `docs/guardrails.md` for the owner to accept. Needs a third tester run.
+- Evidence: first tester run on 251d9c3 returned FAIL (undocumented bypasses, path-normalisation bug, Read/Grep/Glob and MCP not hooked, `.env` globs). Fixed in the main session (builders cannot edit hooks by design). Second tester run (436f150) also FAILED (case-insensitive paths, stdin and function forms, wrapper options, `.env` readers, identity changes, writes inside the repository's hidden git folder). Round 3 fixes: 697 cases pass; the pre-push hook now checks commit identities. Remaining long-tail bypass classes are documented in `docs/guardrails.md` for the owner to accept. The third (ab65143) and fourth (6967fb6) runs also FAILED. On 2026-12-30 the owner accepted S1 to S9 and N1 to N11 as documented limits and ended guard work (ADR 0023); under the rewritten criteria the tester returned PASS (see P0-17).
 - ADR: 0013, 0022
 
 ### P0-15 Commit identity and publication re-scan
@@ -171,7 +171,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 - Status: testing
 - Description: tester finding F11: add missing Context, Options, Decision and Consequences headings to proposed ADRs without changing any decision.
-- Acceptance: every proposed ADR (0002-0006, 0008-0022) has the four headings; no decision changed.
+- Acceptance: every ADR from 0002 to 0023, proposed or accepted, has the four headings; no decision changed.
 - Depends on: P0-10
 - Evidence: done by the builder agent (commit c9c0cc1); grep of headings clean.
 - Commit: c9c0cc1
@@ -179,7 +179,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-17 Independent tester run
 
-- Status: building (FAIL on 251d9c3, 436f150, ab65143 and 6967fb6, all for P0-14 only; every other in-scope task PASSED. Final run on the exact final HEAD: full checks and the guard tests, no new bypass search. No commits after it before the push.)
+- Status: testing (FAIL on 251d9c3, 436f150, ab65143, 6967fb6 and 12e5765 (a fake token in a test file tripped the secret scan, since removed from history). PASS on c1c1dffa88d09518ed06760d4a2d12a6efab1530. The owner's first hosted proof then failed (P0-12), the proof script was fixed, so the tester runs once more on the new HEAD. Tester evidence is a local workflow aid; CI on GitHub decides.)
 - Description: the tester agent verifies the exact final commit in a clean worktree. Confirm the builder, tester and shipper load and each one's restrictions hold.
 - Acceptance: tester PASS evidence for HEAD; each agent's restriction demonstrated.
 - Depends on: P0-01 to P0-16 (except P0-09 and the hosted part of P0-12, which wait for the owner)
@@ -187,7 +187,7 @@ Phases 1 to 8 have no tasks here yet. Before each phase starts, the main session
 
 ### P0-18 First push, CI and branch protection
 
-- Status: todo (waits for the owner)
+- Status: todo (waits for the owner: the hosted proof must pass first, then the owner pushes and opens the first PR)
 - Description (order matters, `docs/first-push.md`): a) the owner creates the empty public repo and a fine-grained token for that repo only (Contents and Pull requests read and write, Metadata read, Workflows read and write, no Administration); b) with no agent running, the owner pushes `main` once from their own terminal with the token and the keychain helper switched off; c) the owner protects `main` immediately (PR required, no approvals, no force pushes, no deletions, no bypassing); d) the owner starts a separate Claude Code session with `GH_TOKEN` set only there, in which only the shipper runs; e) after CI's first run the owner adds the four required checks; f) the owner confirms a direct push to `main` is rejected, then reviews and merges the PR in the browser.
 - Acceptance: CI green on GitHub and a direct push to `main` is rejected.
 - Depends on: P0-17
