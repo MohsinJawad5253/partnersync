@@ -177,7 +177,7 @@ Worked examples (installments I1 ₹5,00,000, I2 ₹3,00,000, I3 ₹2,00,000; to
 
 - Personal data held: user name and email, sessions and IPs, contact persons named in MOUs (extracted fields and chunks), audit log actor.
 - Retention (configurable per org, defaults proposed): audit log 7 years, ledger 8 years, MOU documents for the contract life plus 8 years, sessions 30 days, job payloads 30 days, LLM request logs hold no document text.
-- Export: a user or Admin can export a person's data as JSON. Org export of all data is a documented procedure.
+- Export: an Admin can export a person's data as JSON (`privacy.export` is Admin only in the permission matrix; whether a person may also export their own data is decided when the privacy phase is built). Org export of all data is a documented procedure.
 - Deletion: a deleted user is pseudonymised (name and email replaced by a tombstone, id kept). The audit log stores actor ids and field names, never personal values, so it stays append-only and still valid. Personal data in MOUs is erased from derived data (fields, chunks, embeddings) on request. The source document is kept where law or contract requires, and that exception is logged.
 - Backups: erased data can survive in backups until they expire (proposed 35 days). Erasures are kept in a minimal erasure log, and a restore procedure replays it before the system is opened again. The restore drill tests this.
 
