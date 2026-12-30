@@ -56,6 +56,33 @@ jobs:
         env:
           LOCAL_ADMIN_DATABASE_URL: postgres://postgres:postgres-dev-only@127.0.0.1:54322/partnersync
           LOCAL_APP_DATABASE_URL: postgres://partnersync_app:app-dev-only@127.0.0.1:54322/partnersync
+      # P1-02: the pooler twin runs in CI only as a test double. Hosted uses Supabase's own pooler. The image is pinned
+      # by digest (same as docker-compose.yml). `--network host` lets it reach the Postgres service on 127.0.0.1:54322.
+      # Unverified until the pull request runs this step.
+      - name: Start the pooler twin
+        run: |
+          docker run -d --name pgbouncer --network host \
+            -e DATABASE_URL=postgres://pgbouncer_auth:pgb-auth-dev-only@127.0.0.1:54322 \
+            -e LISTEN_PORT=6432 -e AUTH_TYPE=scram-sha-256 -e AUTH_USER=pgbouncer_auth -e AUTH_DBNAME=partnersync \
+            -e 'AUTH_QUERY=SELECT usename, passwd FROM public.pgbouncer_get_auth($1)' \
+            -e POOL_MODE=transaction -e MAX_PREPARED_STATEMENTS=0 -e DEFAULT_POOL_SIZE=5 -e MAX_CLIENT_CONN=100 \
+            edoburu/pgbouncer@sha256:60da975e9d47dd4785df5f855ee803dd54a185cc9509a6c81497b18756cabc08
+      - name: Database setup (local roles and pooler login)
+        run: node tools/db-dev/setup.mjs
+        env:
+          LOCAL_ADMIN_DATABASE_URL: postgres://postgres:postgres-dev-only@127.0.0.1:54322/partnersync
+      - name: Migrate the local database as a non-superuser, twice (second run on an existing database)
+        run: |
+          pnpm --filter @partnersync/db build
+          node packages/db/dist/cli.js
+          node packages/db/dist/cli.js
+        env:
+          LOCAL_MIGRATOR_DATABASE_URL: postgres://partnersync_migrator:migrator-dev-only@127.0.0.1:54322/partnersync
+      - name: Database tests (migrations as a non-superuser, RLS, functions, pooler)
+        run: pnpm test:db
+        env:
+          LOCAL_ADMIN_DATABASE_URL: postgres://postgres:postgres-dev-only@127.0.0.1:54322/partnersync
+          LOCAL_POOLER_PORT: "6432"
 
   secrets:
     name: secret scan (full history)
