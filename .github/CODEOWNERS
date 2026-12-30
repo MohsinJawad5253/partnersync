@@ -1,0 +1,3 @@
+# Changing the RLS allowlist needs the owner's review (ADR 0009, ADR 0024). The table check in CI trusts this file.
+# GitHub only requests the review; whether it blocks a merge depends on the branch protection rule.
+/packages/db/rls-allowlist.json @MohsinJawad5253

@@ -14,6 +14,26 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+  pgbouncer:
+    # Local and CI twin of a transaction-mode pooler (P1-01 spike). Never used on hosted: Supabase has its own pooler.
+    # Transaction mode with named prepared statements off, like the Supabase shared pooler. Serves every database on
+    # the local Postgres (the `*` entry); passwords are looked up with auth_query in the `partnersync` database.
+    # Third-party image (the PgBouncer project publishes none), pinned by digest (ADR 0021).
+    image: edoburu/pgbouncer@sha256:60da975e9d47dd4785df5f855ee803dd54a185cc9509a6c81497b18756cabc08
+    environment:
+      DATABASE_URL: postgres://pgbouncer_auth:pgb-auth-dev-only@postgres:5432
+      AUTH_TYPE: scram-sha-256
+      AUTH_USER: pgbouncer_auth
+      AUTH_DBNAME: partnersync
+      AUTH_QUERY: SELECT usename, passwd FROM public.pgbouncer_get_auth($$1)
+      POOL_MODE: transaction
+      MAX_PREPARED_STATEMENTS: "0"
+      DEFAULT_POOL_SIZE: "5"
+      MAX_CLIENT_CONN: "100"
+    ports: ["127.0.0.1:6432:5432"]
+    depends_on:
+      postgres:
+        condition: service_healthy
   s3:
     # S3-compatible store standing in for Supabase Storage. MinIO no longer publishes images, see ADR 0021.
     image: chrislusf/seaweedfs:latest@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef

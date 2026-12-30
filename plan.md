@@ -189,7 +189,7 @@ Worked examples (installments I1 ₹5,00,000, I2 ₹3,00,000, I3 ₹2,00,000; to
 - Admin: everything, including members, audit log, write-offs, extend or close decision.
 - Program Manager: upload, review and approve non-financial fields, obligations, acknowledge recommendations.
 - Finance: invoices, payments, reversals with reason, approve financial fields, exports.
-- Viewer: read dashboard, MOUs, reports, exports. No audit log.
+- Viewer: read dashboard, MOUs and reports. No exports, no audit log, no finance data (invoices, payments, balances, write-offs). See `docs/permission-matrix.md`.
 - Everyone can ask cited questions about what they can read.
 - Mobile token auth is proven through API tests in Phase 1 (bearer token, refresh, revoke).
 
@@ -233,6 +233,16 @@ Phase 8 Hardening (not production hosting). Load tests run against local Docker 
 - P0-12 Supabase RLS proof on a free project (needs your account): custom role without BYPASSRLS, login through the pooler, blocked by RLS including reused connections, Data API disabled, buckets private. Accept: script passes, otherwise stop and compare Neon.
 - P0-11 `docs/free-tier-limits.md`: every limit, what happens at the limit, the upgrade path, and the statement that this setup is for demos and synthetic data only. Accept: each limit has a source URL and read date.
 - Local setup needed: Node 24 and pnpm (your Node is 20.19.5). Done through user-level corepack or a version manager, nothing global without asking.
+
+## 5b. Phase 1 tasks (approved 2026-12-30 with changes; full text in task.md)
+
+- Order: P1-01 spike (one day, hard stop at 6 hours), P1-02 roles and migrations as a non-superuser with CREATEROLE plus a PgBouncer twin, P1-03 schema, RLS and narrow functions, P1-04 permission matrix, P1-05 API skeleton, P1-06 auth, P1-07 organizations and members, P1-08 invitations, P1-09 admin reset links, P1-10 audit log, P1-11 isolation suite, P1-12 minimal web, P1-13 hosted check (owner), P1-14 close-out.
+- Pull requests: A is P1-01 to P1-04, B is P1-05 to P1-10, C is P1-11, P1-12 and P1-14 after the owner runs P1-13. The owner approves before each starts.
+- Before an organization is known there is no bypass role. A non-login `partnersync_definer` owns a few functions with a fixed `search_path` and no PUBLIC execute, and has column-level rights in `ps_auth` only. Better Auth runs as `partnersync_auth` in its own schema; `partnersync_app` cannot read it.
+- Hosted demo: the owner bootstraps the first organization and Admin with a script; sign-up needs a valid invitation, enforced on the server; `partnersync_app` has no EXECUTE on `create_organization`.
+- Invitation and reset links: hashed or not stored, shown once, single organization members only for admin resets, no email verification (having the link is the proof, documented). Sessions: 7 days sliding for web and bearer, revoked on password change. Mobile session length is decided in Phase 7.
+- No deploy in Phase 1. No named prepared statements anywhere: only `packages/db` imports `pg`, and its wrapper rejects a named query.
+- If the P1-01 spike fails, the options (auth pool on the session pooler, Supabase Auth on the free plan, own implementation) go to the owner. None starts without approval.
 
 ## 6. ADR list
 
