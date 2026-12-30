@@ -1,0 +1,13 @@
+# Gitleaks fingerprints that are accepted, one per line (commit:file:rule:line).
+# Every entry below is a made-up string in a test file (a fake token, password or short secret used to check that
+# our logger, error responses and audit rows never contain such a value). None is a credential for any system.
+# The fingerprint holds the commit hash, so each entry covers exactly one finding in one commit, nothing else:
+# a new secret in any file or commit is still reported. Added in pull request B (P1-05, P1-09, P1-10).
+# If history is rewritten the hashes change and these lines must be regenerated from `gitleaks git --verbose`.
+9e47ab24bcef4066d4b394ce8625ece9590c0e46:apps/api/src/reset-links/token.test.ts:generic-api-key:44
+c3d17a72d7acb07af680ba5d20d3300610a34b20:apps/api/src/audit/write.test.ts:generic-api-key:246
+a7f2c59744cfc90927941f99dab337a37e576d0e:apps/api/src/config.test.ts:generic-api-key:97
+a7f2c59744cfc90927941f99dab337a37e576d0e:apps/api/src/logger.test.ts:generic-api-key:18
+a7f2c59744cfc90927941f99dab337a37e576d0e:apps/api/src/log-scan.test.ts:generic-api-key:9
+a7f2c59744cfc90927941f99dab337a37e576d0e:apps/api/src/log-scan.test.ts:generic-api-key:10
+a7f2c59744cfc90927941f99dab337a37e576d0e:apps/api/src/log-scan.test.ts:generic-api-key:12
