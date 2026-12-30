@@ -200,7 +200,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-01 Auth and RLS spike (ADR 0004)
 
-- Status: testing (builder commit a9a31fd plus the main session's PgBouncer fix; items 1 to 6 PASS through PgBouncer on two runs in a row; the tester has not run yet)
+- Status: verified (tester PASS on cb8224dedddea727e08677ce2e5758cfc0214edf, second run; the first run on 9d632e8 failed on four imprecise sentences in FINDINGS.md, fixed). Accepted by the owner on 2026-12-30: ADR 0004 accepted with five conditions. Proven on the local twin only; the hosted check is P1-13.
 - Description: throwaway code in `spikes/auth-rls/`, never imported by `apps/` or `packages/`. Time limit: one working day, hard stop at 6 hours of work. Choose the PgBouncer image here, pinned by digest, because the spike needs it.
 - Acceptance (pass only if all hold):
   1. Better Auth runs as a role `partnersync_auth` with no CREATE right, in schema `ps_auth`, from reviewed SQL (output of `generate`), not from its own migrate step.
@@ -223,8 +223,11 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Status: todo
 - Description: roles (migration, `partnersync_auth`, `partnersync_app`, non-login `partnersync_definer`), `packages/db` with hand-written SQL migrations, the only `pg` import, a `withOrg` transaction helper, PgBouncer in Compose (image from P1-01, pinned by digest).
 - Acceptance: migrations run locally and in CI as a non-superuser role with CREATEROLE, to match Supabase; tests cover role creation, SET ROLE, function ownership and a second run on an existing database; `pnpm check` and the RLS proof still pass; a named statement fails through the pooler twin and our wrapper never sends one.
+  - The pinned PgBouncer image is used for local and CI only, never hosted (Supabase has its own pooler).
+  - Strict pooler checks replace the two weak spike checks: the exact SQLSTATE of each failure is asserted (named prepared statement, wrong password), and the test proves by client address (`inet_client_addr()` differs from a direct connection) and by backend multiplexing (12 clients, at most the pool size of backends) that traffic really goes through the pooler.
+  - Database tests live in `*.db.test.ts` files, run with `pnpm test:db` and in the CI `database` job. `pnpm check` stays free of Docker.
 - Depends on: P1-01 pass
-- Risks: image trust, extra CI minutes.
+- Risks: image trust, extra CI minutes, CI change is untested until the pull request runs (the pooler start in the workflow is unverified until then).
 
 ### P1-03 Identity schema, RLS and functions
 
@@ -235,17 +238,19 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
   - `accept_invitation(token_hash, user_id)` takes no email parameter. It reads the user's email inside the function from `ps_auth."user"` by `user_id` and compares it, lower-cased, with the invited email. `partnersync_definer` gets column privileges only (SELECT on the id, email and name columns it needs), never whole tables.
   - A narrow function lists member names and emails for one organization, after checking that the caller belongs to it.
   - Policies for `partnersync_definer` can see across organizations, so every function is tested with another organization's ids. CI fails if a function has no fixed `search_path` or is executable by PUBLIC.
-  - On hosted, `partnersync_app` has no EXECUTE on `create_organization`.
+  - On hosted, `partnersync_app` has no EXECUTE on `create_organization`. A local setup step grants it for development only; the tests cover both configurations.
+  - Before any function is written, each one is listed in ADR 0024 with its inputs, what it returns, who may execute it and which tables it touches. The owner's review of that list is part of the pull request.
+  - The `audit_log` table, its revokes and its append-only triggers are created here because the functions write audit rows. P1-10 then adds the read side and the remaining event tests.
 - Depends on: P1-02
 - Tests: introspection, per-function tests with foreign ids, reused-connection tests.
 - Risks: function mistakes are the largest isolation risk.
-- ADR: 0024 (written at P1-14 with the function list)
+- ADR: 0024 (the function list is written first, in this task; P1-14 only completes it)
 
 ### P1-04 Roles and permission matrix (`packages/domain`, pure)
 
 - Status: todo
 - Description: Admin, Program Manager, Finance, Viewer, with a rule per named action. No I/O, no clock.
-- Acceptance: unit tests for every role and action; an unknown action is denied.
+- Acceptance: unit tests for every role and action; an unknown action is denied; the role list equals the roles allowed by the database check constraint (a test in `packages/db`). The full role and action matrix is shown to the owner for approval before the pull request.
 - Depends on: none
 
 ### P1-05 `apps/api` skeleton
@@ -260,6 +265,10 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Status: todo
 - Description: Better Auth mounted before body parsing; cookie or bearer sessions, 7 days sliding; all sessions revoked on password change; explicit CSRF and `trustedOrigins`; rate limits on sign-in; failed sign-ins logged without emails, passwords or tokens. On hosted, sign-up requires a valid invitation, enforced on the server.
 - Acceptance: sign-up (open locally, invitation-gated on hosted, tested both ways), sign-in, sign-out, bearer revoke, expired session, wrong password (generic error), rate-limit tests.
+  - ADR 0004 conditions: a configuration test fails if `bearer({ requireSignature: true })`, `verification.storeIdentifier: "hashed"`, `database.transaction: true`, cookie cache off or an unset `advanced.backgroundTasks.handler` change. The auth secret must be at least 32 random bytes or the application refuses to start, and it is never read from the database or the repository.
+  - `disabledPaths` switches off `/request-password-reset` and `/reset-password`. Express blocks `GET /reset-password/:token` before Better Auth sees it; tested with a valid token. No token in server logs.
+  - The bootstrap script has its own explicit path past the sign-up gate; a test shows HTTP cannot reach it (no header, body or query value opens the gate).
+  - The committed Better Auth SQL equals the CLI `generate` output for the final configuration.
 - Depends on: P1-01, P1-05
 
 ### P1-07 Organizations and members
@@ -273,7 +282,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 - Status: todo
 - Description: an Admin creates, lists and revokes invitations. Token is 256-bit random, only its hash is stored, single use, 7-day expiry, shown once. Preview masks the invited email. Preview and accept are rate-limited.
-- Acceptance: expired, reused, revoked, wrong-email (case-insensitive) and already-member cases; two simultaneous accepts of one invitation (one wins); token never logged; the "emails are not verified, the link is the proof" limit is documented.
+- Acceptance: expired, reused, revoked, wrong-email (case-insensitive) and already-member cases; two simultaneous accepts of one invitation (one wins); token never logged; the "emails are not verified, the link is the proof" limit is documented. The sign-up hook only checks that the invitation is valid and matches the email; `accept_invitation` consumes it. Test: sign-up succeeds, acceptance fails (for example the invitation was revoked in between), and the person can sign in and retry.
 - Depends on: P1-07
 
 ### P1-09 Admin reset links (no email)
@@ -281,6 +290,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Status: todo
 - Description: an Admin requests a reset for a member who belongs to no other organization. Prefer returning the link once in the response and storing only metadata. If the token must be stored, the task explains why and where the encryption key lives.
 - Acceptance: the single-organization rule is rechecked when the link is used; open links are cancelled when the person joins another organization; the public reset route never creates a usable link; a refusal does not reveal that the person belongs to another organization; every link created is audited; no token in logs or audit.
+- ADR 0004 conditions: our own reset page and endpoint do these rechecks; the token never reaches server logs or Referer headers (no-referrer on the page; tested).
 - Known limit (documented): an Admin could use the link themselves.
 - Depends on: P1-07, P1-06
 
@@ -288,7 +298,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 - Status: todo
 - Description: append-only (UPDATE and DELETE revoked, a raising trigger, a statement trigger for TRUNCATE). Before and after values for non-personal fields only (ADR 0015). Records membership, role, invitation and reset-link events.
-- Acceptance: update, delete and truncate fail.
+- Acceptance: update, delete and truncate fail. The table and its triggers are created in P1-03; this task adds the read endpoint and event coverage for roles, invitations and reset links.
 - Depends on: P1-03
 
 ### P1-11 Isolation suite and bearer tests
