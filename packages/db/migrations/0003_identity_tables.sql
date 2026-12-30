@@ -11,7 +11,9 @@ create table ps_app.organizations (
   name text not null,
   created_at timestamptz not null default now(),
   created_by_user_id text not null,
-  constraint organizations_name_check check (char_length(name) between 1 and 200 and name = btrim(name)),
+  constraint organizations_name_check check (
+    char_length(name) between 1 and 200 and name !~ '(^[[:space:]])|([[:space:]]$)'
+  ),
   constraint organizations_created_by_check check (char_length(created_by_user_id) between 1 and 200)
 );
 

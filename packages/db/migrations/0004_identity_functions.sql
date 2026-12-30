@@ -189,7 +189,7 @@ create function ps_identity.create_organization(p_user_id text, p_name text)
   set search_path = pg_catalog, pg_temp
 as $$
 declare
-  v_name text := btrim(p_name);
+  v_name text := regexp_replace(p_name, '^[[:space:]]+|[[:space:]]+$', '', 'g');
   v_org uuid;
   v_membership_id uuid;
 begin
