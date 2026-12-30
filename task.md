@@ -275,7 +275,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-07 Organizations and members
 
-- Status: testing (built on 218dffe with migration 0006: six routes, race-safe last-Admin guard, invitations of a removed or demoted Admin revoked with audit rows; tester not yet run on the final commit)
+- Status: testing (built on 218dffe with migration 0006 and fixed on d3c9591: six routes, race-safe last-Admin guard, pending invitations and open reset links of a removed or demoted Admin cancelled with audit rows, one `reset_link.cancelled` row per open link of a removed member; tester not yet run on the final commit)
 - Description: endpoints for me, my organizations, list members, change role and remove member. The organization comes from the request header only (no switch endpoint; switching is a client action).
 - Acceptance: another organization's ids return 404; removal and role changes take effect on the next request; two simultaneous requests cannot remove or demote the last two Admins (concurrency test).
   - Removing or demoting an Admin revokes the pending invitations that person created, in the same transaction, with audit rows. Tested.
@@ -292,7 +292,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 
 ### P1-09 Admin reset links (no email)
 
-- Status: testing (built on 9e47ab2 with migration 0007: create and use routes, token bound by hash, claim + audit + reset in one transaction, cancellation when the person joins another organisation; tester not yet run on the final commit)
+- Status: testing (built on 9e47ab2 with migration 0007 and fixed on 7ea8a09: create and use routes, token bound by hash, use claims first and fails closed (`reset_link.claimed`, then `reset_link.used` or `reset_link.failed`; a claimed row with no used row means the outcome is unknown), cancellation when the person joins another organisation and when the creator is removed or demoted; tester not yet run on the final commit)
 - Description: an Admin requests a reset for a member who belongs to no other organization. Prefer returning the link once in the response and storing only metadata. If the token must be stored, the task explains why and where the encryption key lives.
 - Acceptance: the single-organization rule is rechecked when the link is used; open links are cancelled when the person joins another organization; the public reset route never creates a usable link; a refusal does not reveal that the person belongs to another organization; every link created is audited; no token in logs or audit.
 - ADR 0004 conditions: our own reset page and endpoint do these rechecks; the token never reaches server logs or Referer headers (no-referrer on the page; tested).
