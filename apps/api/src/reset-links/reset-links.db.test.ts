@@ -4,10 +4,12 @@
 // Everything is synthetic: example.test addresses, throwaway passwords, made-up organisation names.
 import { createHash } from "node:crypto";
 import { ORGANIZATION_HEADER } from "@partnersync/contracts";
+import type { Tx } from "@partnersync/db";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { seedMember } from "../../../../packages/db/src/test-support/identity.js";
 import { mountAuth } from "../auth/mount.js";
+import { changeMemberRole, removeMember } from "../members/manage.js";
 import { silentLogger } from "../logger.js";
 import { makeTestApp } from "../test-support/app.js";
 import {
@@ -55,7 +57,13 @@ interface LinkRow {
 
 const sha256Hex = (text: string) => createHash("sha256").update(text).digest("hex");
 const secretOf = (token: string) => token.split(".")[2] ?? "";
-const API_AUDIT = ["reset_link.created", "reset_link.used", "reset_link.cancelled"];
+const API_AUDIT = [
+  "reset_link.created",
+  "reset_link.claimed",
+  "reset_link.used",
+  "reset_link.failed",
+  "reset_link.cancelled",
+];
 const GENERIC = {
   status: 400,
   code: "reset_link_invalid",
@@ -548,10 +556,23 @@ describe.each([
           used_at: expect.stringContaining(row?.used_at?.toISOString().slice(0, -1) ?? "missing"),
         },
       });
+      // Changed with the claim-first restructure: the claim has its own audit row now, written before Better Auth.
       expect((await apiAudit(org)).map((r) => r.action)).toEqual([
         "reset_link.created",
+        "reset_link.claimed",
         "reset_link.used",
       ]);
+      const claimed = (await auditRows(org, "reset_link.claimed"))[0];
+      expect(claimed).toMatchObject({
+        entity_id: created.id,
+        actor_user_id: target.userId,
+        before: null,
+        after: {
+          reset_link_id: created.id,
+          membership_id: row?.membership_id,
+          expires_at: created.expiresAt,
+        },
+      });
       const text = JSON.stringify(await auditRows(org));
       for (const secret of [created.token, secretOf(created.token), OTHER_PASSWORD, target.email]) {
         expect(text).not.toContain(secret);
@@ -574,8 +595,10 @@ describe.each([
     it("two simultaneous uses: exactly one wins, many rounds, one audit row each", async () => {
       const org = await standardOrg();
       const target = await member(org);
+      const reset = vi.spyOn(h.runtime.auth.api, "resetPassword"); // calls through; counts
       for (let round = 0; round < 8; round++) {
         const created = await createLink(org, a1, target);
+        reset.mockClear();
         const results = await Promise.all([
           useLink(created.token, `${OTHER_PASSWORD}-${round}a`),
           useLink(created.token, `${OTHER_PASSWORD}-${round}b`),
@@ -585,9 +608,18 @@ describe.each([
         for (const r of results.filter((x) => x.status === 400)) {
           expect(shape(r)).toEqual(GENERIC);
         }
-        expect(
-          (await auditRows(org, "reset_link.used")).filter((r) => r.entity_id === created.id),
-        ).toHaveLength(1);
+        // Exactly one claim, Better Auth called exactly once, one used row, no failed row.
+        expect(reset).toHaveBeenCalledTimes(1);
+        for (const [action, n] of [
+          ["reset_link.claimed", 1],
+          ["reset_link.used", 1],
+          ["reset_link.failed", 0],
+        ] as const) {
+          expect(
+            (await auditRows(org, action)).filter((r) => r.entity_id === created.id),
+            `${action} round ${round}`,
+          ).toHaveLength(n);
+        }
         // Exactly one of the three passwords is the current one.
         const winners = (
           await Promise.all(
@@ -608,9 +640,10 @@ describe.each([
       const rows = await apiAudit(org);
       expect(rows.map((r) => [r.action, r.actor_user_id])).toEqual([
         ["reset_link.created", a1.userId], // the creator
+        ["reset_link.claimed", target.userId], // the member whose password is about to change
         ["reset_link.used", target.userId], // the member whose password changed
       ]);
-      expect(rows[1]?.after).toMatchObject({ reset_link_id: created.id });
+      expect(rows[2]?.after).toMatchObject({ reset_link_id: created.id });
       secrets.push("chosen-by-the-admin-1");
     });
   });
@@ -779,41 +812,369 @@ describe.each([
       expect(await auditRows(org, "reset_link.used")).toHaveLength(0);
     });
 
-    it("a failure of Better Auth after the claim rolls the claim and the audit row back: the link is not consumed", async () => {
+    /** Makes every audit insert of this action fail (a trigger of the throwaway database) while `fn` runs. */
+    const withFailingAudit = async <T>(action: string, fn: () => Promise<T>): Promise<T> => {
+      await h.fx.admin(`
+        create function ps_app.test_fail_audit() returns trigger language plpgsql as $$
+        begin if new.action = '${action}' then raise exception 'audit is down'; end if; return new; end $$;
+        create trigger test_fail_audit before insert on ps_app.audit_log
+          for each row execute function ps_app.test_fail_audit();`);
+      try {
+        return await fn();
+      } finally {
+        await h.fx.admin(
+          "drop trigger test_fail_audit on ps_app.audit_log; drop function ps_app.test_fail_audit()",
+        );
+      }
+    };
+    const actionsFor = async (org: string, linkId: string): Promise<string[]> =>
+      (await apiAudit(org)).filter((r) => r.entity_id === linkId).map((r) => r.action);
+
+    // Changed with the claim-first restructure: this test used to say that a Better Auth failure rolled the claim back.
+    it("a failure of Better Auth after the claim leaves the link SPENT: claimed and failed rows, password unchanged, a new link is needed", async () => {
       const org = await standardOrg();
       const target = await member(org);
       const created = await createLink(org, a1, target);
       // Better Auth's own token is gone (as if it had expired there), the link row is still fine.
       await h.fx.admin("delete from ps_auth.verification where value = $1", [target.userId]);
       expect(shape(await useLink(created.token))).toEqual(GENERIC);
-      const row = await linkRow(created.id);
-      expect(row?.used_at).toBeNull();
-      expect(await auditRows(org, "reset_link.used")).toHaveLength(0);
+      expect((await linkRow(created.id))?.used_at).not.toBeNull(); // spent, never un-claimed
+      expect(await actionsFor(org, created.id)).toEqual([
+        "reset_link.created",
+        "reset_link.claimed",
+        "reset_link.failed",
+      ]);
+      const failed = (await auditRows(org, "reset_link.failed"))[0];
+      expect(failed?.after).toEqual({
+        reset_link_id: created.id,
+        membership_id: (await linkRow(created.id))?.membership_id,
+        reason: "auth_error",
+      });
+      expect(failed?.actor_user_id).toBe(target.userId);
       expect((await signIn(h, target.email, PASSWORD)).status).toBe(200);
+      expect((await signIn(h, target.email, OTHER_PASSWORD)).status).toBe(401);
       expect(h.logs.some((l) => l["event"] === "reset_link.auth_rejected")).toBe(true);
+      // The link never works again, not even for a person who has the right secret, and Better Auth is not asked again.
+      const reset = vi.spyOn(h.runtime.auth.api, "resetPassword");
+      expect(shape(await useLink(created.token))).toEqual(GENERIC);
+      expect(reset).not.toHaveBeenCalled();
+      // The Admin creates a new link, and that one works.
+      const fresh = await createLink(org, a1, target);
+      expect((await useLink(fresh.token)).status).toBe(204);
     });
 
-    it("an audit failure on use fails the change: the password is not reset and the link is not consumed", async () => {
+    it("an error thrown by the Better Auth dependency is the same: spent link, generic failure, one claimed and one failed row", async () => {
       const org = await standardOrg();
       const target = await member(org);
       const created = await createLink(org, a1, target);
-      await h.fx.admin(`
-        create function ps_app.test_fail_audit() returns trigger language plpgsql as $$
-        begin if new.action = 'reset_link.used' then raise exception 'audit is down'; end if; return new; end $$;
-        create trigger test_fail_audit before insert on ps_app.audit_log
-          for each row execute function ps_app.test_fail_audit();`);
-      try {
-        const res = await useLink(created.token);
-        expect(res.status).toBe(500);
-        expect((await linkRow(created.id))?.used_at).toBeNull();
-        expect((await signIn(h, target.email, PASSWORD)).status).toBe(200);
-        expect((await signIn(h, target.email, OTHER_PASSWORD)).status).toBe(401);
-      } finally {
-        await h.fx.admin(
-          "drop trigger test_fail_audit on ps_app.audit_log; drop function ps_app.test_fail_audit()",
-        );
-      }
+      const reset = vi
+        .spyOn(h.runtime.auth.api, "resetPassword")
+        .mockRejectedValueOnce(new Error("forced failure"));
+      const res = await useLink(created.token);
+      expect(shape(res)).toEqual(GENERIC);
+      expect(res.text).not.toContain("forced failure");
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(await actionsFor(org, created.id)).toEqual([
+        "reset_link.created",
+        "reset_link.claimed",
+        "reset_link.failed",
+      ]);
+      expect((await signIn(h, target.email, PASSWORD)).status).toBe(200);
+      // The mock was used once; the next call would go to the real Better Auth, which still holds a valid token. The
+      // link must still be dead.
+      expect(shape(await useLink(created.token))).toEqual(GENERIC);
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect((await signIn(h, target.email, PASSWORD)).status).toBe(200);
+    });
+
+    it("if even the failed row cannot be written, the link is still spent and only the request id is logged", async () => {
+      const org = await standardOrg();
+      const target = await member(org);
+      const created = await createLink(org, a1, target);
+      vi.spyOn(h.runtime.auth.api, "resetPassword").mockRejectedValueOnce(new Error("forced"));
+      const res = await withFailingAudit("reset_link.failed", () => useLink(created.token));
+      expect(shape(res)).toEqual(GENERIC);
+      expect(await actionsFor(org, created.id)).toEqual([
+        "reset_link.created",
+        "reset_link.claimed",
+      ]);
+      const logged = h.logs.filter((l) => l["event"] === "reset_link.failed_audit_failed");
+      expect(logged.length).toBeGreaterThan(0);
+      expect(JSON.stringify(logged.at(-1))).not.toContain(target.userId);
+      expect(shape(await useLink(created.token))).toEqual(GENERIC);
+    });
+
+    it("lost connection after Better Auth commits: the password IS changed, the link is spent, a claimed row has no used row, the answer is the generic failure", async () => {
+      const org = await standardOrg();
+      const target = await member(org);
+      const created = await createLink(org, a1, target);
+      const res = await withFailingAudit("reset_link.used", () =>
+        useLink(created.token, OTHER_PASSWORD),
+      );
+      expect(shape(res)).toEqual(GENERIC);
+      // Better Auth really did reset the password and every session ...
+      expect((await signIn(h, target.email, OTHER_PASSWORD)).status).toBe(200);
+      expect((await signIn(h, target.email, PASSWORD)).status).toBe(401);
+      expect((await whoAmI(h, { bearer: target.bearer })).userId).toBeNull();
+      // ... the claim is committed and there is no used row: the outcome is "unknown" to anyone reading the log ...
+      expect(await actionsFor(org, created.id)).toEqual([
+        "reset_link.created",
+        "reset_link.claimed",
+      ]);
+      expect((await linkRow(created.id))?.used_at).not.toBeNull();
+      expect(h.logs.some((l) => l["event"] === "reset_link.used_audit_failed")).toBe(true);
+      // ... and the link can never be used again.
+      const reset = vi.spyOn(h.runtime.auth.api, "resetPassword");
+      expect(shape(await useLink(created.token, "a-third-password-3"))).toEqual(GENERIC);
+      expect(reset).not.toHaveBeenCalled();
+      expect((await signIn(h, target.email, "a-third-password-3")).status).toBe(401);
+    });
+
+    // Changed with the claim-first restructure: the failing audit event is now `reset_link.claimed` (written in the
+    // claim's own transaction, so the claim is rolled back and Better Auth is never called).
+    it("an audit failure on the claim fails the change: Better Auth is not called, the password is unchanged and the link is not consumed", async () => {
+      const org = await standardOrg();
+      const target = await member(org);
+      const created = await createLink(org, a1, target);
+      const reset = vi.spyOn(h.runtime.auth.api, "resetPassword");
+      const res = await withFailingAudit("reset_link.claimed", () => useLink(created.token));
+      expect(res.status).toBe(500);
+      expect(reset).not.toHaveBeenCalled();
+      expect((await linkRow(created.id))?.used_at).toBeNull();
+      expect((await signIn(h, target.email, PASSWORD)).status).toBe(200);
+      expect((await signIn(h, target.email, OTHER_PASSWORD)).status).toBe(401);
       expect((await useLink(created.token)).status).toBe(204);
+    });
+
+    it("a refusal before the claim (wrong secret, expired link, several organisations, weak password) writes no claimed row and spends nothing", async () => {
+      const org = await standardOrg();
+      const second = await newOrg([[outsider, "admin"]]);
+      const target = await member(org);
+      const created = await createLink(org, a1, target);
+      const [o, l, s] = created.token.split(".") as [string, string, string];
+      expect(
+        shape(await useLink(`${o}.${l}.${s.slice(0, -1)}${s.endsWith("A") ? "B" : "A"}`)),
+      ).toEqual(GENERIC);
+      expect((await useLink(created.token, "short")).status).toBe(400);
+      await seedMember(h.fx, second, target.userId, "viewer");
+      expect(shape(await useLink(created.token))).toEqual(GENERIC);
+      expect(await actionsFor(org, created.id)).toEqual(["reset_link.created"]);
+      expect((await linkRow(created.id))?.used_at).toBeNull();
+    });
+  });
+
+  describe("a link never outlives its creator's Admin role (P1-09 fixes)", () => {
+    const creatorRows = async (org: string, creator: SignedUp): Promise<LinkRow[]> => {
+      const { rows } = await h.fx.admin<LinkRow>(
+        "select * from ps_app.reset_links where organization_id = $1 and created_by_user_id = $2",
+        [org, creator.userId],
+      );
+      return rows;
+    };
+
+    it("removing an Admin cancels every open link they created, with audit rows, and those links are refused afterwards", async () => {
+      const org = await standardOrg();
+      const creator = await member(org, "admin");
+      const [t1, t2, t3] = [await member(org), await member(org), await member(org)] as const;
+      const l1 = await createLink(org, creator, t1);
+      const l2 = await createLink(org, creator, t2);
+      const used = await createLink(org, creator, t3);
+      expect((await useLink(used.token, OTHER_PASSWORD)).status).toBe(204); // spent before: left alone
+      const t4 = await member(org);
+      const byOther = await createLink(org, a1, t4); // another Admin's link stays valid
+
+      expect((await call("delete", `/v1/members/${creator.userId}`, a1, org)).status).toBe(204);
+
+      for (const link of [l1, l2]) {
+        expect((await linkRow(link.id))?.cancelled_at).not.toBeNull();
+        expect(shape(await useLink(link.token))).toEqual(GENERIC);
+      }
+      expect((await linkRow(used.id))?.cancelled_at).toBeNull();
+      expect((await linkRow(byOther.id))?.cancelled_at).toBeNull();
+      const cancelled = (await auditRows(org, "reset_link.cancelled")).filter(
+        (r) => (r.after as { reason?: string } | null)?.reason === "creator_lost_admin",
+      );
+      expect(cancelled.map((r) => r.entity_id).sort()).toEqual([l1.id, l2.id].sort());
+      for (const row of cancelled) expect(row.actor_user_id).toBe(a1.userId); // the Admin who removed them
+      const removed = (await auditRows(org, "member.removed")).find(
+        (r) => (r.before as { user_id?: string } | null)?.user_id === creator.userId,
+      );
+      expect(removed?.after).toEqual({
+        invitations_revoked: 0,
+        reset_links_cancelled: 0,
+        reset_links_cancelled_as_creator: 2,
+      });
+      // The untouched Admin's link still works; the people whose links were cancelled still have their old password.
+      expect((await useLink(byOther.token)).status).toBe(204);
+      for (const t of [t1, t2]) expect((await signIn(h, t.email, PASSWORD)).status).toBe(200);
+    });
+
+    it("demoting an Admin does the same, and the member.role_changed row says how many", async () => {
+      const org = await standardOrg();
+      const creator = await member(org, "admin");
+      const t1 = await member(org);
+      const t2 = await member(org);
+      const mine = await createLink(org, creator, t1);
+      const other = await createLink(org, a1, t2);
+
+      const res = await call("patch", `/v1/members/${creator.userId}`, a1, org, { role: "viewer" });
+      expect(res.status).toBe(200);
+
+      expect((await linkRow(mine.id))?.cancelled_at).not.toBeNull();
+      expect(shape(await useLink(mine.token))).toEqual(GENERIC);
+      expect((await linkRow(other.id))?.cancelled_at).toBeNull();
+      const changed = (await auditRows(org, "member.role_changed")).find(
+        (r) => (r.after as { user_id?: string } | null)?.user_id === creator.userId,
+      );
+      expect(changed?.after).toMatchObject({
+        role: "viewer",
+        invitations_revoked: 0,
+        reset_links_cancelled_as_creator: 1,
+      });
+      const cancelled = (await auditRows(org, "reset_link.cancelled")).filter(
+        (r) => r.entity_id === mine.id,
+      );
+      expect(cancelled).toHaveLength(1);
+      expect(cancelled[0]).toMatchObject({
+        actor_user_id: a1.userId,
+        after: { reset_link_id: mine.id, reason: "creator_lost_admin" },
+      });
+      expect((await useLink(other.token)).status).toBe(204);
+      // The demoted person can no longer create links either.
+      expect((await createLinkRaw(org, creator, t1.userId)).status).toBe(403);
+    });
+
+    it("a demotion that does not take away Admin touches no link, even one a non-Admin somehow created", async () => {
+      const org = await standardOrg();
+      const person = await member(org, "program_manager");
+      const t = await member(org);
+      const membership = await h.fx.admin<{ id: string }>(
+        "select id from ps_app.memberships where organization_id = $1 and user_id = $2",
+        [org, t.userId],
+      );
+      // A link whose creator is a non-Admin (only possible by hand, e.g. after an older demotion that missed it).
+      const { rows } = await h.fx.admin<{ id: string }>(
+        `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at, token_hash)
+         values ($1, $2, $3, now() + interval '1 hour', sha256(convert_to('by-a-non-admin', 'UTF8'))) returning id`,
+        [org, membership.rows[0]?.id, person.userId],
+      );
+      const id = rows[0]?.id ?? "";
+      expect(
+        (await call("patch", `/v1/members/${person.userId}`, a1, org, { role: "viewer" })).status,
+      ).toBe(200);
+      expect((await linkRow(id))?.cancelled_at).toBeNull();
+      const changed = (await auditRows(org, "member.role_changed")).find(
+        (r) => (r.after as { user_id?: string } | null)?.user_id === person.userId,
+      );
+      expect(changed?.after).not.toHaveProperty("reset_links_cancelled_as_creator");
+      expect(await auditRows(org, "reset_link.cancelled")).toHaveLength(0);
+      // Same for an Admin who stays Admin (the same role again is a no-op) and for removing a non-Admin.
+      const admin2 = await member(org, "admin");
+      const own = await createLink(org, admin2, await member(org)); // another person: nothing is replaced
+      expect(
+        (await call("patch", `/v1/members/${admin2.userId}`, a1, org, { role: "admin" })).status,
+      ).toBe(200);
+      expect((await linkRow(own.id))?.cancelled_at).toBeNull();
+      expect((await call("delete", `/v1/members/${person.userId}`, a1, org)).status).toBe(204);
+      expect(await auditRows(org, "reset_link.cancelled")).toHaveLength(0);
+    });
+
+    it("removing a member cancels the open links FOR them with one audit row each, before the rows are deleted", async () => {
+      const org = await standardOrg();
+      const gone = await member(org);
+      const l1 = await createLink(org, a1, gone);
+      const l2 = await createLink(org, a2, gone); // replaces l1: l1 is cancelled (replaced), l2 is open
+      expect((await call("delete", `/v1/members/${gone.userId}`, a1, org)).status).toBe(204);
+      expect(await linkRow(l2.id)).toBeUndefined(); // the cascade took the rows
+      const rows = await auditRows(org, "reset_link.cancelled");
+      const byReason = (reason: string) =>
+        rows.filter((r) => (r.after as { reason?: string } | null)?.reason === reason);
+      expect(byReason("replaced").map((r) => r.entity_id)).toEqual([l1.id]);
+      expect(byReason("member_removed").map((r) => r.entity_id)).toEqual([l2.id]);
+      expect(byReason("member_removed")[0]).toMatchObject({
+        actor_user_id: a1.userId,
+        before: null,
+        after: { reset_link_id: l2.id },
+      });
+      const removed = (await auditRows(org, "member.removed")).find(
+        (r) => (r.before as { user_id?: string } | null)?.user_id === gone.userId,
+      );
+      expect(removed?.after).toEqual({ invitations_revoked: 0, reset_links_cancelled: 1 });
+      expect(shape(await useLink(l2.token))).toEqual(GENERIC);
+      expect(shape(await useLink(l1.token))).toEqual(GENERIC);
+    });
+
+    describe.each([
+      ["removed", "remove"],
+      ["demoted", "demote"],
+    ] as const)("the race: a link is created while its creator is being %s", (_what, how) => {
+      const strip = async (tx: Tx, org: string, who: SignedUp) => {
+        const ctx = { actorUserId: a1.userId, organizationId: org };
+        if (how === "remove") await removeMember(tx, ctx, who.userId, new Date());
+        else await changeMemberRole(tx, ctx, who.userId, "viewer", new Date());
+      };
+      const stripOverHttp = (org: string, who: SignedUp) =>
+        how === "remove"
+          ? call("delete", `/v1/members/${who.userId}`, a1, org)
+          : call("patch", `/v1/members/${who.userId}`, a1, org, { role: "viewer" });
+
+      it("deterministic: the removal or demotion holds the Admin lock while the create is in flight, and the create is refused", async () => {
+        for (let round = 0; round < 4; round++) {
+          const org = await newOrg([[a1, "admin"]]);
+          const creator = await member(org, "admin");
+          const target = await member(org);
+          let release: () => void = () => undefined;
+          const hold = new Promise<void>((resolve) => (release = resolve));
+          let locked: () => void = () => undefined;
+          const lockedPromise = new Promise<void>((resolve) => (locked = resolve));
+          // The real removal or demotion code, in a transaction that stays open after it has taken the Admin locks.
+          const stripping = h.runtime.db.withOrg(org, async (tx) => {
+            await strip(tx, org, creator);
+            locked();
+            await hold;
+          });
+          await lockedPromise;
+          // The pipeline reads the committed role (Admin) and lets the request in; its transaction waits for the lock.
+          const create = createLinkRaw(org, creator, target.userId).then((res) => res);
+          await waitForLockWaiters(1);
+          release();
+          await stripping;
+          const res = await create;
+          expect(res.status, `round ${round}`).toBe(how === "remove" ? 404 : 403);
+          expect(await creatorRows(org, creator), `round ${round}`).toHaveLength(0);
+        }
+      });
+
+      it("simultaneous: whichever goes first, no usable link from a non-Admin is left, and nothing deadlocks", async () => {
+        for (let round = 0; round < 8; round++) {
+          const org = await newOrg([[a1, "admin"]]);
+          const creator = await member(org, "admin");
+          const target = await member(org);
+          const [create, strippedRes] = await Promise.all([
+            createLinkRaw(org, creator, target.userId),
+            stripOverHttp(org, creator),
+          ]);
+          expect(strippedRes.status, `round ${round} strip`).toBe(how === "remove" ? 204 : 200);
+          expect([201, how === "remove" ? 404 : 403], `round ${round} create`).toContain(
+            create.status,
+          );
+          if (create.status === 201) {
+            const made = create.body as Created;
+            secrets.push(made.token);
+            // Created first: the removal or demotion cancelled it.
+            expect((await linkRow(made.id))?.cancelled_at).not.toBeNull();
+            expect(shape(await useLink(made.token))).toEqual(GENERIC);
+            expect(
+              (await auditRows(org, "reset_link.cancelled")).filter((r) => r.entity_id === made.id),
+            ).toHaveLength(1);
+          }
+          const open = (await creatorRows(org, creator)).filter(
+            (r) => r.used_at === null && r.cancelled_at === null,
+          );
+          expect(open, `round ${round}`).toHaveLength(0);
+          expect((await signIn(h, target.email, PASSWORD)).status).toBe(200);
+        }
+      });
     });
   });
 
