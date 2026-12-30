@@ -37,5 +37,5 @@ Migrations `0002` to `0004` hold the Better Auth tables (`ps_auth`), the identit
 ## Tests
 
 - `pnpm --filter @partnersync/db test` runs unit tests only (no Docker). `pnpm check` runs these.
-- `pnpm test:db` runs `*.db.test.ts`. Each file creates a throwaway database and roles with a random prefix such as `t7k3_` and drops them at the end. The tests fail (they never skip) when Postgres or the pooler cannot be reached. Leftovers from a crashed run are removed at the start of the next one.
+- `pnpm test:db` runs `*.db.test.ts`. Each file creates a throwaway database and roles with a random prefix such as `t7k3_` and drops them at the end. The tests fail (they never skip) when Postgres or the pooler cannot be reached. Leftovers from a crashed run are removed at the start of a later run, but only those older than 15 minutes, so a run that is still going is never swept.
 - The pooler tests use `LOCAL_POOLER_PORT` (default 6432). They assert exact SQLSTATE codes and prove that traffic goes through the pooler by PgBouncer's admin console (SHOW CLIENTS and SHOW POOLS) and by backend count.

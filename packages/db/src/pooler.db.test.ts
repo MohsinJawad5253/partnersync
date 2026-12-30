@@ -225,7 +225,8 @@ describe("our wrapper through the pooler", () => {
         }
       }
       expect(new Set(pids).size).toBeLessThan(pids.length);
-      // Everything the wrapper sent was unnamed: Postgres would otherwise have a prepared statement on that backend.
+      // Everything the wrapper sent was unnamed. This only looks at the backend the last query used; the real controls are
+      // the wrapper's guard, the ESLint rule and the unit tests.
       const prepared = await db.query<{ n: string }>(
         "select count(*)::text as n from pg_prepared_statements",
       );

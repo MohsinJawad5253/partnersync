@@ -224,7 +224,7 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Description: roles (migration, `partnersync_auth`, `partnersync_app`, non-login `partnersync_definer`), `packages/db` with hand-written SQL migrations, the only `pg` import, a `withOrg` transaction helper, PgBouncer in Compose (image from P1-01, pinned by digest).
 - Acceptance: migrations run locally and in CI as a non-superuser role with CREATEROLE, to match Supabase; tests cover role creation, SET ROLE, function ownership and a second run on an existing database; `pnpm check` and the RLS proof still pass; a named statement fails through the pooler twin and our wrapper never sends one.
   - The pinned PgBouncer image is used for local and CI only, never hosted (Supabase has its own pooler).
-  - Strict pooler checks replace the two weak spike checks: the exact SQLSTATE of each failure is asserted (named prepared statement, wrong password), and the test proves by client address (`inet_client_addr()` differs from a direct connection) and by backend multiplexing (12 clients, at most the pool size of backends) that traffic really goes through the pooler.
+  - Strict pooler checks replace the two weak spike checks: the exact SQLSTATE of each failure is asserted (named prepared statement, wrong password), and the test proves that traffic really goes through the pooler with PgBouncer's admin console (`SHOW CLIENTS` and `SHOW POOLS` list the test's own connection only while it is pooled) and by backend multiplexing (12 clients, at most the pool size of backends). The client address is only logged, because in CI the pooler runs with `--network host` and the pooled and direct addresses may be the same.
   - Database tests live in `*.db.test.ts` files, run with `pnpm test:db` and in the CI `database` job. `pnpm check` stays free of Docker.
 - Depends on: P1-01 pass
 - Risks: image trust, extra CI minutes, CI change is untested until the pull request runs (the pooler start in the workflow is unverified until then).
@@ -348,5 +348,5 @@ Three pull requests, each after the owner's approval. PR A: P1-01 to P1-04. PR B
 - Decision after the hosted proof: the owner accepted ADR 0008 (queue) and ADR 0009 (RLS). ADR 0004 (auth) and ADR 0011 (ledger) stay proposed.
 - Phase 1 note from the hosted proof: no named prepared statements through the Supabase transaction pooler. pg-boss works through both poolers.
 - The sandbox trial (`docs/sandbox-proposal.md`) is to be done once, for one hour at most, after Phase 0 is merged. It has not been done; it waits for the owner's go.
-- Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). Only P1-01 is being done now; P1-02 and later wait for the owner's approval after the P1-01 verdict.
+- Phase 1 tasks were approved by the owner on 2026-12-30 with changes (see the Phase 1 section). P1-01 was verified on 2026-12-30 and the owner approved P1-02, P1-03 and P1-04 (built, in testing); P1-05 and later wait for the owner's approval after pull request A.
 - Phase 2 onward: tasks not yet defined. They are proposed and approved by the owner before each phase.

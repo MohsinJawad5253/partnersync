@@ -154,7 +154,7 @@ describe("through the pooler", () => {
     expect(own.rows.map((r) => r.user_id)).toEqual(["user1", "user2", "user4"]);
   });
 
-  it("used no named prepared statement on any backend", async () => {
+  it("left no prepared statement on the backend this connection used", async () => {
     const { rows } = await db.query<{ n: string }>(
       "select count(*)::text as n from pg_prepared_statements",
     );

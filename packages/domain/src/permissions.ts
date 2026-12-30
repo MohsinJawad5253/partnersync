@@ -1,7 +1,7 @@
 // Roles and the permission matrix (P1-04). Pure: no I/O, no clock, no randomness.
 //
-// Source: docs/domain.md (Roles), plan.md section 4 and assumption A5. Choices that go beyond those texts, each
-// approved by the owner with the matrix:
+// Source: docs/domain.md (Roles), plan.md section 4 and assumption A5. Choices that go beyond those texts, proposed
+// to the owner (the owner approves the matrix before the pull request):
 //   - member.list is admin only (the member list shows people's details).
 //   - mou.activate is admin and program_manager.
 //   - finance.view is not for viewer (money figures are for admin, program_manager and finance).
