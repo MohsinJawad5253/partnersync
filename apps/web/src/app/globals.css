@@ -14,6 +14,8 @@
   --primary-text: #ffffff;
   --danger: #b42318;
   --danger-bg: #fdecea;
+  --danger-solid: #b42318;
+  --danger-solid-text: #ffffff;
   --success: #05603a;
   --success-bg: #e8f6ee;
   --info-bg: #eaf1fb;
@@ -33,6 +35,8 @@
     --primary-text: #0b1220;
     --danger: #ff9b8f;
     --danger-bg: #3a1a17;
+    --danger-solid: #ff9b8f;
+    --danger-solid-text: #0b1220;
     --success: #7fe0aa;
     --success-bg: #12301f;
     --info-bg: #1b2a44;
@@ -95,7 +99,7 @@ body {
 .site-main {
   flex: 1;
   width: 100%;
-  max-width: 40rem;
+  max-width: 60rem;
   margin: 0 auto;
   padding: var(--space);
 }
@@ -315,6 +319,331 @@ a {
 .plain-list li {
   padding: 0.5rem 0;
   border-bottom: 1px solid var(--border);
+}
+
+/* ---- Signed-in pages (part 2) ---- */
+
+/* The auth pages are one narrow card; the signed-in pages use the wider column. */
+.site-main > .card {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+
+.page {
+  min-width: 0;
+}
+
+.section-title {
+  margin: 1.5rem 0 0.75rem;
+  font-size: 1.125rem;
+}
+
+.card .section-title:first-child {
+  margin-top: 0;
+}
+
+.app-shell {
+  display: grid;
+  gap: var(--space);
+  min-width: 0;
+}
+
+.app-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.app-bar-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.switcher {
+  min-width: 0;
+}
+
+.switcher-current {
+  margin: 0 0 0.25rem;
+}
+
+.switcher-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.switcher-label {
+  font-weight: 600;
+}
+
+.nav-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  color: var(--primary);
+  border-bottom: 3px solid transparent;
+}
+
+.nav-link[aria-current="page"] {
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+  border-bottom-color: var(--primary);
+}
+
+.select {
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.field .select {
+  width: 100%;
+}
+
+.button[disabled] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.button.primary.danger {
+  color: var(--danger-solid-text);
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+}
+
+.button.danger-outline {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.record-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.record {
+  min-width: 0;
+  padding: var(--space);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.record-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.record-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0 0 var(--space);
+}
+
+.record-fields dt {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.record-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.inline-field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.inline-field label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--info-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+dd .badge {
+  margin-left: 0;
+}
+
+.badge.status-accepted {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: var(--success);
+}
+
+.badge.status-revoked {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+.badge.status-expired {
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.empty-state {
+  padding: var(--space);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+}
+
+.empty-state p:last-child {
+  margin-bottom: 0;
+}
+
+.filters {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0 0 var(--space);
+  padding: var(--space);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.filters legend {
+  padding: 0 0.25rem;
+  font-weight: 600;
+}
+
+.once-panel {
+  margin-bottom: var(--space);
+  padding: var(--space);
+  background: var(--info-bg);
+  border: 3px solid var(--primary);
+  border-radius: var(--radius);
+}
+
+.once-title {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.once-title:focus {
+  outline: none;
+}
+
+.once-title:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.once-label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+.once-field {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  resize: vertical;
+}
+
+.once-result {
+  min-height: 1.5rem;
+  margin: 0.75rem 0 0;
+  font-weight: 600;
+}
+
+.dialog {
+  width: calc(100vw - 1.5rem);
+  max-width: 32rem;
+  padding: var(--space);
+  color: var(--text);
+  background: var(--bg);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.dialog-title {
+  margin: 0 0 0.75rem;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.dialog-body p:last-child {
+  margin-bottom: var(--space);
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 40rem) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filters legend {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Narrow phones (360 px and up): nothing scrolls sideways, targets stay large. */

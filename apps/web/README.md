@@ -2,7 +2,7 @@
 
 The web app (Next.js 16.5.3 App Router, React 19.3.1, TypeScript strict). **No business logic and no database access here** (CLAUDE.md): every decision is the API's (`apps/api`). The pages show what the API answers and display its refusals. Hiding a button is a courtesy; the API is the authority. ESLint fails the build if `apps/web` imports `pg`, `@partnersync/db` or `@partnersync/api` (`eslint.config.js`, tested in `tools/lint-rules.test.mjs`). It may import `@partnersync/contracts` (schemas and types) and, for part 2, `can()` from `@partnersync/domain` to decide what to SHOW.
 
-P1-12 is built in three parts. This file describes part 1 (scaffold, proxy, security, auth pages) and says what parts 2 and 3 add.
+P1-12 is built in three parts. This file describes part 1 (scaffold, proxy, security, auth pages), part 2 (the organisation pages, the switcher and the in-memory store; see "Part 2" below) and says what part 3 adds.
 
 ## Run it
 
@@ -48,15 +48,19 @@ apps/web
   src/app/api/v1/[...path]/route.ts   the route handler: supplies configuration to proxy.ts, nothing else
   src/app/layout.tsx        skip link, landmarks, live region, `connection()` (dynamic rendering)
   src/app/(auth)/           sign-in, sign-up, invite, reset
-  src/app/(app)/orgs/       PLACEHOLDER for part 2 (lists organisations so sign-in has somewhere to land)
-  src/app/page.tsx          home: session check, then /orgs or /sign-in
-  src/components/           ui.tsx (PageHeading, Notice, Field, SubmitButton), live-region.tsx, sign-out-button.tsx
+  src/app/(app)/           signed-in pages (part 2): layout.tsx, orgs, overview, members, invitations, audit-log (thin server wrappers that set the title)
+  src/views/               the client views of those pages (part 2)
+  src/app/page.tsx          home: session check, then /overview (last organisation known in this browser), /orgs or /sign-in
+  src/components/           ui.tsx (PageHeading, Notice, Field, SubmitButton), live-region.tsx, sign-out-button.tsx,
+                            app-shell.tsx, confirm-dialog.tsx, copy-once-panel.tsx, states.tsx (part 2)
   src/lib/                  api.ts (typed client), fragment-token.ts, pending-invitation.ts, use-*.ts hooks,
-                            messages.ts, invite-messages.ts, validation.ts, labels.ts
+                            messages.ts, invite-messages.ts, validation.ts, labels.ts; part 2: org-store.ts, org-browser.ts,
+                            org-api.ts, org-data.ts, use-org.ts, permissions-ui.ts, failure-messages.ts, audit-display.ts,
+                            links.ts, clipboard.ts, shown-link.ts
   src/test-support/         fake upstream (a real local HTTP server) for the proxy tests
 ```
 
-Part 2 builds on: `src/lib/api.ts` (pass `orgId` explicitly: that is the ONLY thing that sets `X-Organization-Id`), `useAbortScope`, `components/ui.tsx`, `components/live-region.tsx` (`useAnnounce()` for "Link copied" and the organisation switch), `components/sign-out-button.tsx` (`onSignedOut` is the hook for the cross-tab broadcast), and replaces `src/app/(app)/orgs/page.tsx`. Part 3 starts `apps/api` (built) and `node server.mjs` against a throwaway database; the production and `PS_ENV=development` combination above is how to run the built app on `http://localhost`.
+Part 2 builds on: `src/lib/api.ts` (pass `orgId` explicitly: that is the ONLY thing that sets `X-Organization-Id`; the pages never do, the store does), `components/ui.tsx`, `components/live-region.tsx` (`useAnnounce()`), `components/sign-out-button.tsx` (`onSignedOut` is the hook for the cross-tab broadcast). Part 3 starts `apps/api` (built) and `node server.mjs` against a throwaway database; the production and `PS_ENV=development` combination above is how to run the built app on `http://localhost`.
 
 ### Adding a proxied route
 
@@ -126,7 +130,7 @@ The Admin's link for a person is `<origin>/invite#<token>` (part 2 builds the pa
 | `/sign-up` | Token from the fragment; shows organisation, role and masked email; name, email, password (rules shown); 422 "account exists" offers sign-in; success goes to `/invite`, which accepts at once                                                                    | `POST /v1/invitations/preview`, `POST /v1/auth/sign-up/email` |
 | `/invite`  | Preview; signed in: Accept; not signed in: create an account or sign in (token kept in memory); a sentence for each answer: 403 email mismatch (offers sign-out), 409 already a member and used, 410 expired and revoked, 404, 429 with the wait, network failure | `preview`, `GET get-session`, `POST /v1/invitations/accept`   |
 | `/reset`   | Token from the fragment; new password twice; the generic "not valid" for every unusable link (the API gives no reason); weak password keeps the link; success links to sign-in                                                                                    | `POST /v1/reset-links/use`                                    |
-| `/orgs`    | PLACEHOLDER (part 2 replaces it): lists the organisations, sign-out                                                                                                                                                                                               | `GET /v1/organizations`, `POST /v1/auth/sign-out`             |
+| `/orgs`    | Part 2: see "Part 2" below                                                                                                                                                                                                                                        |                                                               |
 
 Navigation after sign-in goes only to fixed internal routes. Every page has a skip link, landmarks (`banner`, `main`, `contentinfo`), one `h1` that takes focus when the page appears, labelled fields with errors tied by `aria-describedby`, errors announced (`role="alert"`) and focused, results announced politely (`role="status"`), a polite live region for the whole app (`useAnnounce`), visible focus, 44 px targets, light and dark from the system setting, `prefers-reduced-motion`. Contrast and the 360 px layout are designed for (`globals.css`) and are checked by axe and screenshots in part 3 (not yet run).
 
@@ -135,11 +139,46 @@ Navigation after sign-in goes only to fixed internal routes. Every page has a sk
 - `src/server/api-proxy/proxy.test.ts` (127): the allowlist both ways (21 allowed calls over 19 pairs, about 40 refused paths and methods including traversal, encoded slash and backslash, dot-dot, trailing slash, wrong case; 11 bad queries), header filtering both ways, cookie handling, CSRF (missing, wrong and cross-site Origin, every `Sec-Fetch-Site` value), redirects never followed, body limits (declared and streamed), timeout, unreachable and malformed upstream, the secret and the visitor address in each source mode, and no token, password, cookie, email, secret or address in the captured log. It runs against a real local HTTP server standing in for the API.
 - `src/config.test.ts`, `src/server/startup-check.test.ts`, `src/server/security-headers.test.ts`, `cookies.test.ts`, `client-address.test.ts`, `server.test.mjs` (the custom server's stamping).
 - `src/lib/fragment-token.test.ts`, `api.test.ts`, `validation.test.ts`, `messages.test.ts`.
+- Part 2 (all in `src/lib`, no browser): `org-store.test.ts` (32: the generation, abort, a slow answer of organisation A dropped after the switch to B with fake timers and with a fetch that ignores the abort, wiped data, scopes, 401, two tabs, storage that does not work, start and stop), `org-browser.test.ts` (11: localStorage, BroadcastChannel, the `storage` fallback, throwing storage), `permissions-ui.test.ts` (34, parses `docs/permission-matrix.md`), `failure-messages.test.ts` (18, every status the pages handle), `audit-display.test.ts` (12, unexpected keys and values never shown), `links.test.ts` (6), `clipboard.test.ts` (6), `shown-link.test.ts` (4), `labels.test.ts` (4); and `fragment-token.test.ts` now also fails if any file that builds, holds, shows or copies a link, or any page of the signed-in area, touches storage, cookies, the console or `BroadcastChannel`, and if any browser code outside `lib/org-browser.ts` does.
 - The per-visitor rate-limit tests of the API are in `apps/api` (`src/rate-limit.test.ts`, `src/auth/mount.test.ts`, `src/auth/auth.http.db.test.ts`).
 
-## Not done in part 1
+## Part 2: the organisation pages (P1-12)
 
-- Part 2: organisation picker and switcher, members, invitations, reset-link creation, audit log, the organisation-keyed in-memory store, the switch generation counter and abort of in-flight requests, `localStorage` (organisation id only) and `BroadcastChannel` for other tabs, sign-out in other tabs, the permission-aware display with `can()`.
+### Routes (one flat structure under the route group `(app)`; the organisation is the store's selection, not part of the URL)
+
+| Route          | What it does                                                                                                                                                                | API calls (all through the proxy; organisation calls carry `X-Organization-Id`)                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `/` (home)     | Signed in: `/overview` when an organisation was last used in this browser, else `/orgs`; signed out: `/sign-in`                                                             | `GET /v1/auth/get-session`                                                                                        |
+| `/orgs`        | The picker. Lists the person's organisations, `Open` selects one (clears everything of the previous one). Empty state explains how to join. Shows the "not a member" notice | `GET /v1/organizations`                                                                                           |
+| `/overview`    | Organisation name, the person's role, links to the pages the role may use                                                                                                   | `GET /v1/organization`                                                                                            |
+| `/members`     | List; Admins change a role, remove a person (confirmation dialogs), create a reset link (shown once)                                                                        | `GET /v1/members`, `GET /v1/me`, `PATCH` and `DELETE /v1/members/:userId`, `POST /v1/members/:userId/reset-links` |
+| `/invitations` | List with status, "Load more"; Admins create (link shown once) and revoke (confirmation)                                                                                    | `GET /v1/invitations` (`cursor`), `POST /v1/invitations`, `POST /v1/invitations/:id/revoke`                       |
+| `/audit-log`   | Admin: newest first, "Load more", filters for action and type of record; only allowlisted keys of before/after are shown                                                    | `GET /v1/audit-log` (`cursor`, `action`, `entityType`)                                                            |
+
+Every signed-in page also calls `GET /v1/organizations` (switcher) and, when an organisation is selected, `GET /v1/organization` (role for the navigation, a courtesy). Sign-out is in the frame of every page (`POST /v1/auth/sign-out`).
+
+All states are written in plain language and exist on every page: loading, empty, failure with "Try again", no permission (403: explained, no retry), organisation not found or not a member (404: the selection is dropped and the picker is shown with a notice), rate limited (429: "Try again in N seconds" from `Retry-After`), network failure. A 401 anywhere ends the session and goes to `/sign-in`. The last-Admin 409 (`last_admin`) and the reset refusal (409 `reset_not_allowed`, one fixed sentence that does not guess why) have their own messages (`src/lib/failure-messages.ts`, tested for every status).
+
+### The store and switching (`src/lib/org-store.ts`, pure TypeScript, no React)
+
+- One in-memory store per tab holds the organisation data (`organization`, `members`, `invitations`, `audit`, `link`) for the SELECTED organisation only, and the person's own data (`organizations`, `me`) separately.
+- **Switch generation.** A counter that rises whenever the organisation changes (here or in another tab), the selection is dropped, or the session ends. Every request goes through `store.request()`: it takes the current organisation, builds the API calls bound to it (`src/lib/org-api.ts`: a page never passes an organisation id, so `X-Organization-Id` is always the current one), owns an `AbortController`, and remembers the generation. When the answer arrives: a different generation (or an aborted signal) means `{ stale: true }`: nothing is rendered or stored, even if the fetch ignored the abort. `setOrgData` checks the generation again. A newer request with the same `scope` aborts the older one (a filter change, "Load more").
+- **Switching** (`select`): abort every organisation request in flight, delete all organisation data (members, invitations, audit entries, a link just created), raise the generation, store the id, tell the other tabs. The page area of the frame is keyed by the generation, so the whole page remounts: no component state, form text, dialog or list of the previous organisation survives.
+- **Storage:** the selected organisation id (a UUID) in `localStorage` under `partnersync.selected-org`, in ONE module (`src/lib/org-browser.ts`; a test fails if any other browser code touches storage, cookies, IndexedDB, the console or `BroadcastChannel`). Nothing else is stored, ever. A browser that blocks storage still works in one tab (the state says `persistent: false`).
+- **Other tabs:** `BroadcastChannel("partnersync")` carries `{type:"org-selected", orgId}` and `{type:"signed-out"}`; the fallback is the `storage` event (a short message with a counter). Every message is validated (`parseCrossTabMessage`). A tab that gets another organisation clears its data at once, follows, and shows "The organisation was changed in another tab. You are now viewing ...". A sign-out in one tab ends the session in all (they clear everything and go to `/sign-in`). A tab that was hidden also compares with storage when it becomes visible again.
+- **Links shown once** (`link` key): built as `<WEB_ORIGIN>/invite#<token>` or `/reset#<token>` (`src/lib/links.ts`: fragment, never a query; the origin is `WEB_ORIGIN`, handed from the server layout), held in the store only, shown in a labelled region with a copy button (Clipboard API; fallback selects the text and announces how to copy), dropped on close, on leaving the page, on switching organisation, on sign-out and after five minutes.
+- **Permissions:** `visiblePages` and the button helpers (`src/lib/permissions-ui.ts`) use `can()` of `@partnersync/domain` to decide what to SHOW; `permissions-ui.test.ts` compares them with the table in `docs/permission-matrix.md`. The API decides every request.
+
+### Accessibility and layout
+
+Skip link kept; the switcher is a region labelled "Organisation switcher" (a native select and an explicit "Switch organisation" button, so arrowing through the options never switches by accident); the navigation is `nav` "Pages of this organisation" with `aria-current="page"`; the page heading takes focus on every route change and organisation switch; titles are set per page. Dialogs are the native `<dialog>` opened with `showModal()` (focus trap, Escape, labelled, `aria-modal`, focus starts on "Cancel" and returns to the opener or the page heading). Lists are stacked records (no table): no horizontal scroll at 360 px, 44 px targets, visible focus, light and dark, reduced motion. Not yet run with axe or a screen reader (part 3).
+
+## Not done in part 2
+
+- Browser checks of these pages (no browser in the build environment): the page components were compiled, linted and served (HTML of each route fetched with the right CSP), the logic is unit-tested, the behaviour in a real browser is part 3.
+
+## Not done in part 1 or 2
+
 - Part 3: Playwright browser tests (two browsers, two organisations, the full flow, reset, last-Admin error, CSP blocks injected inline script, token gone from the address bar and storage, keyboard flow, axe, screenshots at desktop and 390 px). Not part of `pnpm check`; not in CI without the owner's approval.
 
 ## Sources (read 2026-12-30)

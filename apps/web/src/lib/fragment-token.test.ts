@@ -136,43 +136,82 @@ function sources(dir: string): string[] {
   });
 }
 
-describe("no page or helper that handles a token can store it", () => {
+const FORBIDDEN = [
+  /\blocalStorage\b/,
+  /\bsessionStorage\b/,
+  /document\.cookie/,
+  /\bindexedDB\b/,
+  /\bcaches\b\./,
+  /\bconsole\./,
+  /navigator\.sendBeacon/,
+  /\bBroadcastChannel\b/,
+  /window\.name/,
+];
+
+/** The code of a file without its comment lines (comments may name these things on purpose). */
+function codeOf(path: string): string {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join("\n");
+}
+
+describe("no page or helper that handles a token or a link can store it", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  // Part 2 may keep the organisation id in localStorage (it is not secret): that is in its own module, listed nowhere here.
+  // The files that handle an invitation or reset TOKEN (part 1), and, from part 2, every file that builds, holds, shows
+  // or copies a LINK that carries one, plus the pages of the signed-in area. The organisation id (not secret) is kept in
+  // localStorage by ONE module, lib/org-browser.ts, which is deliberately not listed here (see the next block).
   const watched = [
     "lib/fragment-token.ts",
     "lib/pending-invitation.ts",
     "lib/use-invitation-token.ts",
     "lib/use-invitation-preview.ts",
     "lib/api.ts",
+    "lib/links.ts",
+    "lib/clipboard.ts",
+    "lib/shown-link.ts",
+    "lib/org-api.ts",
+    "lib/use-org.ts",
+    "lib/audit-display.ts",
+    "lib/failure-messages.ts",
+    "components/copy-once-panel.tsx",
+    "components/confirm-dialog.tsx",
+    "components/app-shell.tsx",
+    "components/states.tsx",
+    ...sources(join(root, "views")).map((p) => relative(root, p)),
     ...sources(join(root, "app", "(auth)")).map((p) => relative(root, p)),
+    ...sources(join(root, "app", "(app)")).map((p) => relative(root, p)),
   ];
 
   it("watches the files that exist", () => {
     for (const file of watched) expect(() => statSync(join(root, file)), file).not.toThrow();
-    expect(watched.length).toBeGreaterThanOrEqual(9); // five helpers and the four pages of (auth)
+    // 16 helpers and components, 5 views, the 4 pages of (auth), the layout and 5 pages of (app)
+    expect(watched.length).toBeGreaterThanOrEqual(30);
+    expect(watched).toContain("components/copy-once-panel.tsx");
+    expect(watched).toContain("views/members-view.tsx");
+    expect(watched).toContain("views/invitations-view.tsx");
   });
 
   it.each(watched)(
     "%s does not use web storage, cookies, IndexedDB, the console or analytics",
     (file) => {
-      const text = readFileSync(join(root, file), "utf8")
-        .split("\n")
-        .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)) // comments may name these on purpose
-        .join("\n");
-      for (const forbidden of [
-        /\blocalStorage\b/,
-        /\bsessionStorage\b/,
-        /document\.cookie/,
-        /\bindexedDB\b/,
-        /\bcaches\b\./,
-        /\bconsole\./,
-        /navigator\.sendBeacon/,
-        /\bBroadcastChannel\b/,
-        /window\.name/,
-      ]) {
+      const text = codeOf(join(root, file));
+      for (const forbidden of FORBIDDEN) {
         expect(text, `${file} matches ${forbidden}`).not.toMatch(forbidden);
       }
     },
   );
+
+  it("storage and the tab channel are touched in ONE module (lib/org-browser.ts), nowhere else in the app", () => {
+    const offenders = sources(root)
+      .map((p) => relative(root, p))
+      .filter((file) => {
+        const text = codeOf(join(root, file));
+        return FORBIDDEN.some((forbidden) => forbidden.test(text));
+      });
+    // `server/` writes log lines on purpose (it is not browser code and never sees a link); everything in the browser
+    // part of the app is clean except the one module.
+    const browserOffenders = offenders.filter((file) => !file.startsWith("server/"));
+    expect(browserOffenders).toEqual(["lib/org-browser.ts"]);
+  });
 });
