@@ -2,7 +2,7 @@
 
 The web app (Next.js 16.5.3 App Router, React 19.3.1, TypeScript strict). **No business logic and no database access here** (CLAUDE.md): every decision is the API's (`apps/api`). The pages show what the API answers and display its refusals. Hiding a button is a courtesy; the API is the authority. ESLint fails the build if `apps/web` imports `pg`, `@partnersync/db` or `@partnersync/api` (`eslint.config.js`, tested in `tools/lint-rules.test.mjs`). It may import `@partnersync/contracts` (schemas and types) and, for part 2, `can()` from `@partnersync/domain` to decide what to SHOW.
 
-P1-12 is built in three parts. This file describes part 1 (scaffold, proxy, security, auth pages), part 2 (the organisation pages, the switcher and the in-memory store; see "Part 2" below) and says what part 3 adds.
+P1-12 is built in three parts. This file describes part 1 (scaffold, proxy, security, auth pages), part 2 (the organisation pages, the switcher and the in-memory store; see "Part 2" below) and part 3 (the browser suite and the local demo; see "Part 3" below and `e2e/README.md`).
 
 ## Run it
 
@@ -58,7 +58,10 @@ apps/web
                             org-api.ts, org-data.ts, use-org.ts, permissions-ui.ts, failure-messages.ts, audit-display.ts,
                             links.ts, clipboard.ts, shown-link.ts
   src/test-support/         fake upstream (a real local HTTP server) for the proxy tests
+  e2e/                      the browser suite (Playwright, local only, part 3): README.md, playwright.config.ts, support/, tests/
 ```
+
+Shared with the root: `tools/local-stack/` (`stack.mjs` starts a throwaway database, the built API and web servers; `demo.mjs` is `pnpm demo:web`; `database.mjs` is for a by-hand run).
 
 Part 2 builds on: `src/lib/api.ts` (pass `orgId` explicitly: that is the ONLY thing that sets `X-Organization-Id`; the pages never do, the store does), `components/ui.tsx`, `components/live-region.tsx` (`useAnnounce()`), `components/sign-out-button.tsx` (`onSignedOut` is the hook for the cross-tab broadcast). Part 3 starts `apps/api` (built) and `node server.mjs` against a throwaway database; the production and `PS_ENV=development` combination above is how to run the built app on `http://localhost`.
 
@@ -83,7 +86,7 @@ The API sets the Better Auth session cookie (`better-auth.session_token`, or `__
 
 ### CSRF
 
-Two layers. The proxy: for `POST`, `PATCH` and `DELETE`, `Origin` must equal `WEB_ORIGIN` exactly (missing, `null`, another scheme, port or subdomain: 403 `origin_not_allowed`), and `Sec-Fetch-Site`, when the browser sends it, must be `same-origin` (`same-site`, `cross-site`, `none`: 403). For a `GET` a `cross-site` or `same-site` request is refused too; `none` (the person typed the address) and `same-origin` pass. The API: it receives the same `Origin` (the proxy forwards `WEB_ORIGIN`) and checks it against `TRUSTED_ORIGINS` for every cookie-authenticated change, as before. A non-browser client that sends no `Sec-Fetch-Site` must still send the right `Origin`. Browsers send `Origin` on every same-origin `POST`, `PATCH` and `DELETE` fetch (Fetch standard, https://fetch.spec.whatwg.org/#origin-header, not re-read in this task: unverified here, covered by the browser tests of part 3).
+Two layers. The proxy: for `POST`, `PATCH` and `DELETE`, `Origin` must equal `WEB_ORIGIN` exactly (missing, `null`, another scheme, port or subdomain: 403 `origin_not_allowed`), and `Sec-Fetch-Site`, when the browser sends it, must be `same-origin` (`same-site`, `cross-site`, `none`: 403). For a `GET` a `cross-site` or `same-site` request is refused too; `none` (the person typed the address) and `same-origin` pass. The API: it receives the same `Origin` (the proxy forwards `WEB_ORIGIN`) and checks it against `TRUSTED_ORIGINS` for every cookie-authenticated change, as before. A non-browser client that sends no `Sec-Fetch-Site` must still send the right `Origin`. Browsers send `Origin` on every same-origin `POST`, `PATCH` and `DELETE` fetch (Fetch standard, https://fetch.spec.whatwg.org/#origin-header, not re-read in this task: unverified against the standard, but checked in Brave: every `POST`, `PATCH` and `DELETE` the pages make in `e2e/tests/01`, `02`, `03` and `11` passes the proxy's exact-`Origin` check, and `07-csrf-and-cookies` shows the refusals).
 
 ### Redirects
 
@@ -113,7 +116,7 @@ Limits that remain: counts are in memory per API process; whoever holds the secr
 
 Every page (via `src/proxy.ts`) and every proxied answer carries `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`, a minimal `Permissions-Policy`, `X-Frame-Options: DENY`; pages also `X-Robots-Tag: noindex`. Static assets (`/_next/static`) get `nosniff`, `no-referrer` and `Cross-Origin-Resource-Policy` from `next.config.ts` (the proxy file does not run for them).
 
-The page CSP (`src/server/security-headers.ts`, unit-tested) is nonce-based as the Next.js guide describes (https://nextjs.org/docs/app/guides/content-security-policy, read 2026-12-30): `default-src 'none'; script-src 'self' 'nonce-<per request>' 'strict-dynamic'; style-src 'self' 'nonce-<per request>'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'` and, when `WEB_ORIGIN` is https, `upgrade-insecure-requests`. `next dev` adds `'unsafe-eval'` and inline styles (React's debugging needs them); production never does. The nonce reaches Next.js through the request's CSP header; the root layout calls `connection()` so every page is rendered per request (a static page cannot carry a fresh nonce). Checked on the built app: the nonce is on every script and the stylesheet. There are no third-party scripts, fonts, analytics or CDN assets, and none are allowed. Our own `not-found.tsx`, `error.tsx` and `global-error.tsx` exist because Next.js's built-in versions use inline styles. Part 3 proves in a real browser that an inline script without the nonce is blocked.
+The page CSP (`src/server/security-headers.ts`, unit-tested) is nonce-based as the Next.js guide describes (https://nextjs.org/docs/app/guides/content-security-policy, read 2026-12-30): `default-src 'none'; script-src 'self' 'nonce-<per request>'; style-src 'self' 'nonce-<per request>'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'` and, when `WEB_ORIGIN` is https, `upgrade-insecure-requests`. `next dev` adds `'unsafe-eval'` and inline styles (React's debugging needs them); production never does. The nonce reaches Next.js through the request's CSP header; the root layout calls `connection()` so every page is rendered per request (a static page cannot carry a fresh nonce). Checked on the built app: the nonce is on every script and the stylesheet. There are no third-party scripts, fonts, analytics or CDN assets, and none are allowed. Our own `not-found.tsx`, `error.tsx` and `global-error.tsx` exist because Next.js's built-in versions use inline styles. **`'strict-dynamic'` is not used** (part 3 finding, 2026-12-30, Brave 159 / Chromium): with it, a `<script>` element that a running script creates and fills with inline text ran without a nonce, because `'strict-dynamic'` trusts scripts that trusted scripts create; without it the same inline script is blocked and reported, and this origin's own chunk files load through `'self'`. The browser suite (`e2e/tests/06-security-headers.spec.ts`) proves that an inline script, an inline event handler, an inline `<style>` and a `style` attribute without the nonce do not run or apply, and that the browser reports each as a CSP violation.
 
 ## Tokens in the URL fragment
 
@@ -132,7 +135,7 @@ The Admin's link for a person is `<origin>/invite#<token>` (part 2 builds the pa
 | `/reset`   | Token from the fragment; new password twice; the generic "not valid" for every unusable link (the API gives no reason); weak password keeps the link; success links to sign-in                                                                                    | `POST /v1/reset-links/use`                                    |
 | `/orgs`    | Part 2: see "Part 2" below                                                                                                                                                                                                                                        |                                                               |
 
-Navigation after sign-in goes only to fixed internal routes. Every page has a skip link, landmarks (`banner`, `main`, `contentinfo`), one `h1` that takes focus when the page appears, labelled fields with errors tied by `aria-describedby`, errors announced (`role="alert"`) and focused, results announced politely (`role="status"`), a polite live region for the whole app (`useAnnounce`), visible focus, 44 px targets, light and dark from the system setting, `prefers-reduced-motion`. Contrast and the 360 px layout are designed for (`globals.css`) and are checked by axe and screenshots in part 3 (not yet run).
+Navigation after sign-in goes only to fixed internal routes. Every page has a skip link, landmarks (`banner`, `main`, `contentinfo`), one `h1` that takes focus when the page appears, labelled fields with errors tied by `aria-describedby`, errors announced (`role="alert"`) and focused, results announced politely (`role="status"`), a polite live region for the whole app (`useAnnounce`), visible focus, 44 px targets, light and dark from the system setting, `prefers-reduced-motion`. Contrast and the 360 px layout are designed for (`globals.css`) and are checked by axe and screenshots in the browser suite (part 3, `e2e/`).
 
 ## Tests (`pnpm --filter @partnersync/web test`, no browser, no Docker, no running API)
 
@@ -171,15 +174,23 @@ All states are written in plain language and exist on every page: loading, empty
 
 ### Accessibility and layout
 
-Skip link kept; the switcher is a region labelled "Organisation switcher" (a native select and an explicit "Switch organisation" button, so arrowing through the options never switches by accident); the navigation is `nav` "Pages of this organisation" with `aria-current="page"`; the page heading takes focus on every route change and organisation switch; titles are set per page. Dialogs are the native `<dialog>` opened with `showModal()` (focus trap, Escape, labelled, `aria-modal`, focus starts on "Cancel" and returns to the opener or the page heading). Lists are stacked records (no table): no horizontal scroll at 360 px, 44 px targets, visible focus, light and dark, reduced motion. Not yet run with axe or a screen reader (part 3).
+Skip link kept; the switcher is a region labelled "Organisation switcher" (a native select and an explicit "Switch organisation" button, so arrowing through the options never switches by accident); the navigation is `nav` "Pages of this organisation" with `aria-current="page"`; the page heading takes focus on every route change and organisation switch; titles are set per page. Dialogs are the native `<dialog>` opened with `showModal()` (focus trap, Escape, labelled, `aria-modal`, focus starts on "Cancel" and returns to the opener or the page heading). Lists are stacked records (no table): no horizontal scroll at 360 px, 44 px targets, visible focus, light and dark, reduced motion. Run with axe-core in Brave, light and dark, desktop and phone (part 3, `e2e/`); not run with a screen reader.
 
-## Not done in part 2
+## Part 3: the browser suite and the local demo
 
-- Browser checks of these pages (no browser in the build environment): the page components were compiled, linted and served (HTML of each route fetched with the right CSP), the logic is unit-tested, the behaviour in a real browser is part 3.
+`pnpm test:e2e` runs Playwright against the built API and web app in Brave (a Chromium browser; no browser is downloaded, `E2E_BROWSER_PATH` names the executable), over a throwaway database, with two made-up organisations: 72 browser tests in a desktop (1280x800) and a phone (390x844) project, 71 run (the rate-limit test runs once). It covers the full invitation flow with two browsers, the reset-link flow, the last-Admin error, no-permission and not-a-member states, organisation switching with a held in-flight request, a second tab and sign-out in one tab, security headers on every page, CSP blocking in the browser, cross-origin CSRF attempts with a real cookie, the per-visitor sign-in limit through the proxy, keyboard-only use, axe scans of every page in both colour schemes, and the phone layout rules. It also saves a screenshot of every page. It is local only: not in `pnpm check`, not in CI. **How to run it, what it needs, what each test proves, what it does not prove, and a step-by-step "try it yourself" guide with `pnpm demo:web`: `e2e/README.md`.**
 
-## Not done in part 1 or 2
+Bugs the browser suite found, and the fixes (2026-12-30):
 
-- Part 3: Playwright browser tests (two browsers, two organisations, the full flow, reset, last-Admin error, CSP blocks injected inline script, token gone from the address bar and storage, keyboard flow, axe, screenshots at desktop and 390 px). Not part of `pnpm check`; not in CI without the owner's approval.
+- A script element that a running script created and filled with inline text ran without a nonce, because the CSP used `'strict-dynamic'`. The CSP no longer uses it (see "Security headers and CSP").
+- After a person was removed from an organisation, the picker (`/orgs`) still listed it as "current" until the next reload, because the frame loads the list once. The picker now asks again when it opens and drops the remembered organisation when it is no longer in the list.
+
+Accessibility, found by axe-core: no serious or critical violation on any of the 15 pages and states, light or dark, desktop or phone. Minor or moderate findings (if any) are listed per test as annotations in the HTML report (`apps/web/playwright-report`).
+
+## Not done
+
+- Anything in `e2e/README.md`, "What the suite does NOT prove": other browsers, a real phone, a screen reader, production-mode cookies and https in a browser, a hosted deployment, the platform's client-address header.
+- The browser suite in CI (needs the owner's decision: it needs a browser on the runner).
 
 ## Sources (read 2026-12-30)
 

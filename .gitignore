@@ -9,6 +9,9 @@ dist/
 next-env.d.ts
 coverage/
 *.tsbuildinfo
+# Playwright output of the local browser suite (apps/web/e2e): reports, artifacts, the servers' log
+test-results/
+playwright-report/
 # secrets and private data (never commit real MOUs or credentials)
 .env
 .env.*
