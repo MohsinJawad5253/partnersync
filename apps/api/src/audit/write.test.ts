@@ -65,7 +65,9 @@ describe("the catalogue", () => {
         "member.role_changed",
         "organization.created",
         "reset_link.cancelled",
+        "reset_link.claimed",
         "reset_link.created",
+        "reset_link.failed",
         "reset_link.used",
       ].sort(),
     );

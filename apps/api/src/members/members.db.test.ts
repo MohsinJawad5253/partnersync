@@ -680,7 +680,21 @@ describe.each([
       ]);
       expect(links.rows).toHaveLength(0); // the rows follow the membership (ON DELETE CASCADE, migration 0006)
       const removed = (await apiAudit(org)).find((r) => r.action === "member.removed");
-      expect(removed?.after).toEqual({ invitations_revoked: 1, reset_links_cancelled: 2 });
+      // Changed with P1-09 fixes: an Admin target also reports the links THEY created (none here), and each of the two
+      // open links for them has its own `reset_link.cancelled` row, written before the cascade deleted the rows.
+      expect(removed?.after).toEqual({
+        invitations_revoked: 1,
+        reset_links_cancelled: 2,
+        reset_links_cancelled_as_creator: 0,
+      });
+      const cancelledRows = (await apiAudit(org)).filter(
+        (r) => r.action === "reset_link.cancelled",
+      );
+      expect(cancelledRows).toHaveLength(2);
+      for (const row of cancelledRows) {
+        expect(row.after).toMatchObject({ reason: "member_removed", membership_id: memberId });
+        expect(row.actor_user_id).toBe(a1.userId);
+      }
       expect(
         (await apiAudit(org)).filter((r) => r.action === "invitation.revoked_creator_lost_admin"),
       ).toHaveLength(1);

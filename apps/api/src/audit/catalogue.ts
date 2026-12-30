@@ -41,8 +41,14 @@ export const RESET_LINK_CANCEL_REASONS = [
   "joined_another_org",
   "member_removed",
   "replaced",
+  /** The Admin who created the link was removed or demoted (P1-09 fixes): a link never outlives its creator's role. */
+  "creator_lost_admin",
 ] as const;
 const cancelReason: KeyKind = { kind: "enum", values: RESET_LINK_CANCEL_REASONS };
+
+/** Why a reset that was claimed did not finish (P1-09 fixes). Short fixed words, never free text. */
+export const RESET_LINK_FAILURE_REASONS = ["auth_error"] as const;
+const failureReason: KeyKind = { kind: "enum", values: RESET_LINK_FAILURE_REASONS };
 
 export interface AuditShape {
   readonly before: Readonly<Record<string, KeyKind>>;
@@ -69,12 +75,25 @@ export const AUDIT_ALLOWLIST: Readonly<Record<AuditAction, AuditShape>> = {
   "member.role_changed": {
     before: { membership_id: uuid, user_id: userId, role },
     // invitations_revoked: set when an Admin is demoted (their open invitations are revoked with the change).
-    after: { membership_id: uuid, user_id: userId, role, invitations_revoked: count },
+    // reset_links_cancelled_as_creator: set at the same time (their open reset links are cancelled with the change).
+    after: {
+      membership_id: uuid,
+      user_id: userId,
+      role,
+      invitations_revoked: count,
+      reset_links_cancelled_as_creator: count,
+    },
   },
   "member.removed": {
     before: { membership_id: uuid, user_id: userId, role },
     // invitations_revoked: how many open invitations the removed person had created (they are revoked with them).
-    after: { invitations_revoked: count, reset_links_cancelled: count },
+    // reset_links_cancelled: open links FOR the removed person (each also has its own `reset_link.cancelled` row).
+    // reset_links_cancelled_as_creator: open links the removed Admin CREATED (set only when the person was an Admin).
+    after: {
+      invitations_revoked: count,
+      reset_links_cancelled: count,
+      reset_links_cancelled_as_creator: count,
+    },
   },
   "invitation.created": {
     before: {},
@@ -92,9 +111,21 @@ export const AUDIT_ALLOWLIST: Readonly<Record<AuditAction, AuditShape>> = {
     before: {},
     after: { reset_link_id: uuid, membership_id: uuid, expires_at: timestamp },
   },
+  // The link was spent (committed BEFORE Better Auth is called). A claimed row without a used row means the outcome is
+  // UNKNOWN: the password may or may not have changed (see reset-links/use.ts).
+  "reset_link.claimed": {
+    before: {},
+    after: { reset_link_id: uuid, membership_id: uuid, expires_at: timestamp },
+  },
+  // The password really was reset (written after Better Auth committed). used_at is the moment of the claim.
   "reset_link.used": {
     before: {},
     after: { reset_link_id: uuid, membership_id: uuid, used_at: timestamp },
+  },
+  // Better Auth refused after the claim. The link stays spent; the Admin creates a new one.
+  "reset_link.failed": {
+    before: {},
+    after: { reset_link_id: uuid, membership_id: uuid, reason: failureReason },
   },
   "reset_link.cancelled": {
     before: {},

@@ -29,7 +29,9 @@ export const AUDIT_ACTION_ENTITY = {
   "invitation.revoked": "invitation",
   "invitation.revoked_creator_lost_admin": "invitation",
   "reset_link.created": "reset_link",
+  "reset_link.claimed": "reset_link",
   "reset_link.used": "reset_link",
+  "reset_link.failed": "reset_link",
   "reset_link.cancelled": "reset_link",
 } as const satisfies Record<string, AuditEntityType>;
 

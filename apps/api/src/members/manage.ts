@@ -21,6 +21,7 @@ import type { Tx } from "@partnersync/db";
 import { can, isRole, type Role } from "@partnersync/domain";
 import { writeAudit, type AuditContext } from "../audit/write.js";
 import { ApiError, notFound } from "../errors.js";
+import { cancelOpenLinksCreatedBy, cancelOpenLinksOfUser } from "../reset-links/cancel.js";
 
 type MemberAction = "member.change_role" | "member.remove";
 
@@ -120,6 +121,11 @@ async function revokeInvitationsOf(tx: Tx, ctx: AuditContext, userId: string): P
   return revoked.length;
 }
 
+// Links the Admin created (reset-links/cancel.ts `cancelOpenLinksCreatedBy`, reason `creator_lost_admin`): the create route
+// reads the caller's role again under a share lock on the Admin rows (reset-links/create.ts, the same lock order as
+// `lockAndLoad` below), so a link is either created before this transaction holds the Admin rows (and is cancelled here)
+// or after it committed (and is refused: 403 or 404). A link never outlives its creator's Admin role.
+
 export interface RoleChange {
   userId: string;
   role: Role;
@@ -132,6 +138,7 @@ export async function changeMemberRole(
   ctx: AuditContext,
   targetUserId: string,
   newRole: Role,
+  now: Date,
 ): Promise<RoleChange> {
   const { target, adminCount } = await lockAndLoad(tx, ctx, "member.change_role", targetUserId);
   // The same role again: nothing to write, no audit row.
@@ -149,6 +156,9 @@ export async function changeMemberRole(
   if (updated.rowCount !== 1) throw new Error("the role update did not change exactly one row");
 
   const revoked = losesAdmin ? await revokeInvitationsOf(tx, ctx, target.userId) : null;
+  const createdLinks = losesAdmin
+    ? await cancelOpenLinksCreatedBy(tx, ctx, target.userId, now)
+    : null;
   await writeAudit(tx, ctx, {
     action: "member.role_changed",
     entityType: "membership",
@@ -159,27 +169,32 @@ export async function changeMemberRole(
       user_id: target.userId,
       role: newRole,
       ...(revoked === null ? {} : { invitations_revoked: revoked }),
+      ...(createdLinks === null ? {} : { reset_links_cancelled_as_creator: createdLinks }),
     },
   });
   return { userId: target.userId, role: newRole, changed: true };
 }
 
 /** DELETE /v1/members/:userId. Runs inside `ctx.withOrg`. */
-export async function removeMember(tx: Tx, ctx: AuditContext, targetUserId: string): Promise<void> {
+export async function removeMember(
+  tx: Tx,
+  ctx: AuditContext,
+  targetUserId: string,
+  now: Date,
+): Promise<void> {
   const { target, adminCount } = await lockAndLoad(tx, ctx, "member.remove", targetUserId);
   if (target.role === "admin" && adminCount <= 1) {
     throw new ApiError("last_admin", "The organisation must keep at least one Admin");
   }
+  const isAdmin = target.role === "admin";
 
-  // Count the target's open reset links before the delete takes them along (ON DELETE CASCADE, migration 0006).
-  const links = await tx.query<{ n: number }>(
-    `select count(*)::int as n from ps_app.reset_links
-     where membership_id = $1 and used_at is null and cancelled_at is null and expires_at > now()`,
-    [target.membershipId],
-  );
-  const linksCancelled = links.rows[0]?.n ?? 0;
+  // The links the removed Admin CREATED are cancelled (they stay in the table, cancelled, one audit row each).
+  const createdLinks = isAdmin ? await cancelOpenLinksCreatedBy(tx, ctx, target.userId, now) : null;
+  // The open links FOR the removed person: cancelled with one audit row each BEFORE the delete takes the rows along
+  // (ON DELETE CASCADE, migration 0006), so the audit log keeps what the cascade removes.
+  const linksCancelled = await cancelOpenLinksOfUser(tx, ctx, target.userId, "member_removed", now);
 
-  const revoked = target.role === "admin" ? await revokeInvitationsOf(tx, ctx, target.userId) : 0;
+  const revoked = isAdmin ? await revokeInvitationsOf(tx, ctx, target.userId) : 0;
 
   const deleted = await tx.query("delete from ps_app.memberships where id = $1", [
     target.membershipId,
@@ -191,6 +206,10 @@ export async function removeMember(tx: Tx, ctx: AuditContext, targetUserId: stri
     entityType: "membership",
     entityId: target.membershipId,
     before: { membership_id: target.membershipId, user_id: target.userId, role: target.role },
-    after: { invitations_revoked: revoked, reset_links_cancelled: linksCancelled },
+    after: {
+      invitations_revoked: revoked,
+      reset_links_cancelled: linksCancelled,
+      ...(createdLinks === null ? {} : { reset_links_cancelled_as_creator: createdLinks }),
+    },
   });
 }

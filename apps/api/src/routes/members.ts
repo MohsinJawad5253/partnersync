@@ -62,7 +62,9 @@ export const changeMemberRoleRoute = defineRoute({
   body: changeRoleBodySchema,
   response: changeRoleResponseSchema,
   handler: (ctx) =>
-    ctx.withOrg((tx) => changeMemberRole(tx, ctx.org, ctx.params.userId, ctx.body.role)),
+    ctx.withOrg((tx) =>
+      changeMemberRole(tx, ctx.org, ctx.params.userId, ctx.body.role, ctx.deps.now()),
+    ),
 });
 
 export const removeMemberRoute = defineRoute({
@@ -74,6 +76,6 @@ export const removeMemberRoute = defineRoute({
   permission: "member.remove",
   params: userIdParamSchema,
   handler: async (ctx) => {
-    await ctx.withOrg((tx) => removeMember(tx, ctx.org, ctx.params.userId));
+    await ctx.withOrg((tx) => removeMember(tx, ctx.org, ctx.params.userId, ctx.deps.now()));
   },
 });

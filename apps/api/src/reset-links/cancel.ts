@@ -12,22 +12,22 @@ export type CancelReason = (typeof RESET_LINK_CANCEL_REASONS)[number];
 
 const ISO = `'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'`;
 
-/**
- * Sets `cancelled_at` on every open link of the person's membership in this organisation and writes one
- * `reset_link.cancelled` row per link (the actor is `ctx.actorUserId`: the Admin who replaced the link, or the person who
- * joined another organisation). Returns the number of links cancelled.
- */
-export async function cancelOpenLinksOfUser(
+type WhoseLinks = "of_person" | "created_by";
+
+async function cancelOpenLinks(
   tx: Tx,
   ctx: AuditContext,
+  whose: WhoseLinks,
   userId: string,
   reason: CancelReason,
   now: Date,
 ): Promise<number> {
+  // `of_person`: the links FOR this person (through their membership). `created_by`: the links this person CREATED.
+  const filter = whose === "of_person" ? "m.user_id = $1" : "l.created_by_user_id = $1";
   const { rows } = await tx.query<{ id: string; membership_id: string; cancelled_at: string }>(
     `update ps_app.reset_links l set cancelled_at = now()
        from ps_app.memberships m
-      where m.id = l.membership_id and m.organization_id = l.organization_id and m.user_id = $1
+      where m.id = l.membership_id and m.organization_id = l.organization_id and ${filter}
         and l.used_at is null and l.cancelled_at is null and l.expires_at > $2::timestamptz
       returning l.id, l.membership_id,
         to_char(l.cancelled_at at time zone 'UTC', ${ISO}) as cancelled_at`,
@@ -48,4 +48,33 @@ export async function cancelOpenLinksOfUser(
     });
   }
   return cancelled.length;
+}
+
+/**
+ * Cancels every open link FOR this person in this organisation and writes one `reset_link.cancelled` row per link
+ * (the actor is `ctx.actorUserId`: the Admin who replaced the link or removed the member, or the person who joined another
+ * organisation). Returns the number of links cancelled. For a removal, call it BEFORE the membership is deleted: the
+ * rows go with the membership (ON DELETE CASCADE, migration 0006) and the audit rows are what survives.
+ */
+export function cancelOpenLinksOfUser(
+  tx: Tx,
+  ctx: AuditContext,
+  userId: string,
+  reason: CancelReason,
+  now: Date,
+): Promise<number> {
+  return cancelOpenLinks(tx, ctx, "of_person", userId, reason, now);
+}
+
+/**
+ * Cancels every open link this person CREATED in this organisation (reason `creator_lost_admin`), one audit row each.
+ * Called when an Admin is removed or demoted, in the same transaction, so a link never outlives its creator's role.
+ */
+export function cancelOpenLinksCreatedBy(
+  tx: Tx,
+  ctx: AuditContext,
+  creatorUserId: string,
+  now: Date,
+): Promise<number> {
+  return cancelOpenLinks(tx, ctx, "created_by", creatorUserId, "creator_lost_admin", now);
 }
