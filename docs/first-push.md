@@ -4,6 +4,16 @@ Decision (ADR 0023): the guard only catches accidents. What protects the reposit
 
 Sources are GitHub's and git's own documentation, read on 2026-12-30. Anything marked **unverified** was not confirmed on the pages read. Menu labels can change; if a label differs, stop and tell Claude what you see. Never paste a token into chat or into any file in the repository.
 
+## Record: what was actually done (reported by the owner)
+
+- The owner pushed both branches (`main` once, then `feature/phase-0-foundation`) from their own terminal. **No shipper session and no `gh` were used**, so steps d.4 to d.8 below were not exercised. They stay as written for future pushes and keep their **unverified** notes.
+- `main` is protected by a rule that requires a pull request and the four checks, with no bypassing (applies to administrators). The owner merged their own pull request, so no approving review was required.
+- CI: all four checks passed on pull request 1 and again on `main` after the merge.
+- A direct push to `main` was rejected by GitHub with `GH006` (protected branch).
+- The owner merged pull request 1 in the browser, merge commit `2008590`. The token is deleted.
+- Phase 0 was therefore done by its own rule: four green checks on GitHub and a rejected direct push.
+- Settled by these results, and updated below: protected branches work on this free personal account; a pull-request rule without required approvals works and the owner could merge under it; the rejection wording is `GH006`; the four checks could be added after CI's first run. **Not settled** (the owner did not report them): whether the Workflows permission is needed to push a workflow file, whether `git -c credential.helper=` behaved as documented, and whether `gh auth setup-git` honours `GH_TOKEN`.
+
 ## 0. Tools on your computer (once)
 
 1. `brew install gh` (GitHub's macOS install page, Homebrew). Check with `gh --version`. Do **not** run `gh auth login`: it stores a token in the macOS keychain.
@@ -36,13 +46,13 @@ No agent is running. Your Mac's git has the keychain helper turned on for every 
 
 Path (GitHub docs): repository, Settings, Branches (under "Code, planning, and automation"), **Add classic branch protection rule**, branch name pattern `main`.
 
-- **Require a pull request before merging** (the docs call it "Require pull request reviews before merging" in one place). Do **not** require approvals: you cannot approve your own pull request. Whether the page allows zero approvals is implied by "Require approvals" being optional but not stated outright (**unverified**); if the page forces a number, stop and tell Claude.
+- **Require a pull request before merging** (the docs call it "Require pull request reviews before merging" in one place). Do **not** require approvals: you cannot approve your own pull request. Confirmed in practice: the rule without required approvals was saved and the owner merged pull request 1 under it.
 - Do **not** tick "Require status checks" yet: the check names can only be chosen after CI has run once (step e).
 - **Do not allow bypassing the above settings** (GitHub: it applies the restrictions to administrators, so it applies to you).
 - Leave **Allow force pushes** and **Allow deletions** unticked. GitHub's docs: by default protected branches block force pushes and cannot be deleted.
 - Save.
 
-Availability on a free personal account: GitHub's "About protected branches" page is the source you named: "Protected branches are available in public repositories with GitHub Free and GitHub Free for organizations." I read that page twice on 2026-12-30 and did not find that sentence (the closest sentence is about branch restrictions in repositories owned by a Free organization), so I cannot confirm it. Saving the rule is the test: if "Add classic branch protection rule" saves, it is available. If not, tell Claude. The fallback is a free organization (GitHub says bypass lists exist only for organization repositories).
+Availability on a free personal account: GitHub's "About protected branches" page is the source you named: "Protected branches are available in public repositories with GitHub Free and GitHub Free for organizations." I read that page twice on 2026-12-30 and did not find that sentence (the closest sentence is about branch restrictions in repositories owned by a Free organization). The question is settled in practice instead: the rule was saved on the owner's free personal account and GitHub enforced it (a direct push was rejected with `GH006`). The fallback of a free organization was not needed.
 
 ## d. Start a separate Claude Code session for the shipper, with the token set only there
 
@@ -59,14 +69,14 @@ Availability on a free personal account: GitHub's "About protected branches" pag
 
 CI runs on the pull request (it triggers on `pull_request` and on pushes to `main`). If the pull request shows "Approve and run", approve it (whether a first run needs approval is not stated).
 
-When the four jobs have run, go back to the rule: Settings, Branches, edit the `main` rule, tick **Require status checks to pass before merging**, and in the search box add: `lint, types, unit, build`, `rls proof on local Postgres`, `secret scan (full history)`, `dependency audit`. Optionally "Require branches to be up to date before merging". Whether the search box lists only checks that ran recently is not stated; since they just ran, it should find them. Save.
+When the four jobs have run, go back to the rule: Settings, Branches, edit the `main` rule, tick **Require status checks to pass before merging**, and in the search box add: `lint, types, unit, build`, `rls proof on local Postgres`, `secret scan (full history)`, `dependency audit`. Optionally "Require branches to be up to date before merging". The owner added the four checks after CI's first run, as written here. Whether they can be picked before a first run is not stated. Save.
 
 ## f. Prove the rule, then merge
 
 1. Confirm a direct push to `main` is rejected, using a harmless test commit, in your own terminal:
    - `git switch -c test-direct-push`
    - `git commit --allow-empty -m "test: direct push to main must be rejected"`
-   - `git -c credential.helper= push --no-verify origin HEAD:main` (the local hook would refuse it first, so the local check is skipped to test GitHub's rule; only you run this). Paste the token again at the prompt. **GitHub must reject it.** The exact wording of the rejection is not documented on the pages I read (**unverified**). If it is accepted, the protection is not working: tell Claude at once.
+   - `git -c credential.helper= push --no-verify origin HEAD:main` (the local hook would refuse it first, so the local check is skipped to test GitHub's rule; only you run this). Paste the token again at the prompt. **GitHub must reject it.** It did: the rejection was `GH006`, protected branch (owner report). If it is accepted, the protection is not working: tell Claude at once.
    - `git switch feature/phase-0-foundation` and `git branch -D test-direct-push`
 2. Review the pull request in the browser (start with the `PROTECTED FILES CHANGED` files), check the four checks are green, and merge it yourself. Agents never merge.
 
@@ -74,7 +84,7 @@ Phase 0 is done only when the four checks are green on GitHub **and** the direct
 
 ## After the Supabase proof
 
-Delete the `SUPABASE_ADMIN_DATABASE_URL` line from your secrets file outside the repository (`docs/supabase-proof.md`, step 9). Hosted values go into the Render and Vercel dashboards, entered by you. They never go into the repository, `.env` or a chat.
+The hosted proof passed (`docs/supabase-proof.md`, "Results so far"). After any hosted proof, delete the whole secrets file outside the repository (`docs/supabase-proof.md`, step 9), after closing all agent sessions before creating it. Hosted values go into the Render and Vercel dashboards, entered by you. They never go into the repository, `.env` or a chat.
 
 ## Notes
 

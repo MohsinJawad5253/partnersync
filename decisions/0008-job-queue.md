@@ -1,6 +1,6 @@
 # 0008 Job queue
 
-- Status: proposed, held by the owner on 2026-12-30 until pg-boss works through a Supabase pooler mode that supports it (checked by the hosted proof, docs/supabase-proof.md)
+- Status: accepted (by the owner), after the hosted proof passed: pg-boss 12.43.0 works through both the session and the transaction pooler of a free Supabase project
 - Date: 2026-12-29
 
 ## Context

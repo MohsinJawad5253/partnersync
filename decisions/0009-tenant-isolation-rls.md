@@ -1,6 +1,6 @@
 # 0009 Tenant isolation with row-level security
 
-- Status: proposed, held by the owner on 2026-12-30 until the hosted Supabase proof passes
+- Status: accepted (by the owner), after the hosted proof passed: a role without BYPASSRLS is held back by RLS through both poolers of a free Supabase project, including reused connections
 - Date: 2026-12-29
 
 ## Context
