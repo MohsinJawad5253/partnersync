@@ -8,7 +8,7 @@ Result: items 1 to 6 all PASS through PgBouncer. `node run.mjs` exited 0 on two 
 
 - PgBouncer 1.26.2 (image `edoburu/pgbouncer` pinned by digest, transaction mode, `max_prepared_statements = 0`).
 - Environment problem found and fixed on the first attempt: with `host.docker.internal` in `DATABASE_URL` PgBouncer printed `server DNS lookup failed` (inside the container the name resolves only to an IPv6 address). The container now joins the Compose network `partnersync_default` and uses the service name `postgres:5432`. The README has the exact command.
-- Through PgBouncer: 12 client connections used 4 backend connections (pool size 5); a named prepared statement fails (`26000 prepared statement does not exist`) while Better Auth issued 0 named statements in 233; the tenant role gets permission denied on every `ps_auth` table through port 6432; the log scan saw 309 lines, 0 with a token, and the canary self-test works.
+- Through PgBouncer: 12 client connections used at most 5 backend connections (pool size 5; 3 or 4 were observed in different runs); a named prepared statement fails (`26000 prepared statement does not exist`) while Better Auth issued 0 named statements in 233; the tenant role gets permission denied on every `ps_auth` table through port 6432; the log scan saw 309 lines, 0 with a token, and the canary self-test works.
 - Not scanned for tokens: the PgBouncer container log and the Postgres server log. Not tested: pool sizing under load, a cold start of PgBouncer after `DROP DATABASE ... WITH (FORCE)` in a long-lived setup.
 - Findings a to h below were first measured in direct mode by the builder; the run through PgBouncer repeated the same checks and printed the same results for a to g.
 
@@ -34,7 +34,7 @@ Do not turn `session.cookieCache` on.
 Yes. `disabledPaths: ["/request-password-reset", "/reset-password"]` makes both HTTP routes return 404, while `auth.api.requestPasswordReset` and `auth.api.resetPassword` still work and still call `sendResetPassword` (tested on the same instance).
 Details: the check is an exact string match in the HTTP router only (`api/index.mjs`, `onRequest`: `disabledPaths.includes(normalizedPath)`). Direct `auth.api.*` calls never pass through it.
 Without it (default), a public `POST /api/auth/request-password-reset` with a known email answered 200 and ran our callback, so a usable token was created for anyone who knows an email. It is only harmless when the callback does not deliver the token anywhere.
-Limit: `GET /api/auth/reset-password/:token?callbackURL=...` contains the token in the path, so it cannot be listed. It still answered 302 on the locked instance. It only redirects after checking the token exists, but it is a validity check for anyone holding a token. Consider also guarding it in a proxy or ignoring it, since our reset page will call our own endpoint.
+Limit: `GET /api/auth/reset-password/:token?callbackURL=...` contains the token in the path, so it cannot be listed. It still answered 302 on the locked instance, called only with an invalid token (`abc`). In the installed source (`api/routes/password.mjs`, lines 130 to 133) it redirects in both cases: to the callback URL with `?error=INVALID_TOKEN` for an unknown or expired token, and with `?token=<the token>` for a valid one. So it tells anyone holding a token whether it is valid, and it echoes the token in the `Location` header. The valid case was not run. Consider also guarding it in a proxy or ignoring it, since our reset page will call our own endpoint.
 
 ### d. Can sign-up be gated by an invitation?
 
@@ -49,7 +49,7 @@ The hook runs for every path that creates a user, so it covers the HTTP route an
 
 ### e. Can `sendResetPassword` return the token within the same request?
 
-Yes. The callback is awaited: `api/routes/password.mjs` calls `ctx.context.runInBackgroundOrAwait(sendResetPassword(...))`, which awaits unless `advanced.backgroundTasks.handler` is set (it is not). Tested with a callback that sleeps 150 ms: after `await auth.api.requestPasswordReset(...)` the token was already captured, the call took 155 ms.
+Yes. The callback is awaited: `api/routes/password.mjs` calls `ctx.context.runInBackgroundOrAwait(sendResetPassword(...))`, which awaits unless `advanced.backgroundTasks.handler` is set (it is not). Tested with a callback that sleeps 150 ms: after `await auth.api.requestPasswordReset(...)` the token was already captured, the call took about 156 ms (155 to 162 ms across runs).
 Tested with our own endpoint `POST /admin/reset-link`: it runs `auth.api.requestPasswordReset` inside an `AsyncLocalStorage` scope; the callback writes the token to that scope; the endpoint returns it in its own response. 4 concurrent requests gave 4 distinct tokens and each token reset the right user (4 of 4). So "return the link once in the response and store only metadata" (P1-09) is possible, and with `storeIdentifier: "hashed"` nothing recoverable stays in the database.
 Condition: never configure `backgroundTasks.handler`, or the callback runs after the response and the token would not be in the response.
 
@@ -78,7 +78,7 @@ Works: `pnpm exec auth generate --config auth.config.mjs --output sql/001_better
 - The first-use schema check, the dialect form of `database`, and `transaction` are the three things the docs did not make obvious. The docs (https://www.better-auth.com/docs/adapters/postgresql) show `schemaName` only inside the Kysely dialect form, not with a bare `Pool`; the task text's "pg Pool with schemaName" is that form (`new PostgresDialect({ pool })`).
 - Email case: sign-in with `User1@Example.TEST` for an account created as `user1@example.test` succeeded (200). Whether sign-up lowercases a mixed-case address on write was not tested.
 - Duplicate sign-up of the same email returns 422. A wrong password returns 401.
-- The run never prints or stores a token. Everything the spike prints, every Better Auth log line, every `console.*` call and every SQL text goes through one scanner that knows all session, bearer, cookie, reset and invitation tokens seen; at the end it found 0 lines containing a token (307 lines scanned), and a deliberate canary string is detected by the same scanner. Not covered: the PgBouncer container log and the Postgres server log (not readable without docker, and statement logging is not on by default).
+- The run never prints or stores a token. Everything the spike prints, every Better Auth log line, every `console.*` call and every SQL text goes through one scanner that knows all session, bearer, cookie, reset and invitation tokens seen; at the end it found 0 lines containing a token (about 309 lines scanned; the count varies slightly between runs), and a deliberate canary string is detected by the same scanner. Not covered: the PgBouncer container log and the Postgres server log (not readable without docker, and statement logging is not on by default).
 
 ## What this means for ADR 0004 (owner decides)
 
