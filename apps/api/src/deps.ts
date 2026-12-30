@@ -1,4 +1,5 @@
 import type { Db } from "@partnersync/db";
+import type { ResetAuth } from "./auth/reset-token.js";
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import type { MembershipResolver, SessionResolver } from "./pipeline.js";
@@ -17,6 +18,8 @@ export interface AppDeps {
   readonly routeLimits: RouteLimits;
   readonly sessionResolver: SessionResolver;
   readonly membershipResolver: MembershipResolver;
+  /** Better Auth, for the two server-side calls of the reset links (P1-09). Fails closed when not configured. */
+  readonly auth: ResetAuth;
   /** Every declared route, for the OpenAPI document. */
   readonly routes: readonly RouteDefinition[];
 }

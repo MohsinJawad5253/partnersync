@@ -32,6 +32,12 @@ const INVITATION_ROUTES = [
   { method: "POST", path: "/v1/invitations/accept" },
 ];
 
+/** The routes of P1-09, registered after the invitations. */
+const RESET_LINK_ROUTES = [
+  { method: "POST", path: "/v1/members/:userId/reset-links" },
+  { method: "POST", path: "/v1/reset-links/use" },
+];
+
 const noop = () => ({ ok: true as const });
 const response = z.strictObject({ ok: z.literal(true) });
 
@@ -61,6 +67,7 @@ describe("route coverage of the real application", () => {
       ...IDENTITY_ROUTES,
       { method: "GET", path: "/v1/audit-log" },
       ...INVITATION_ROUTES,
+      ...RESET_LINK_ROUTES,
     ]);
   });
 });
@@ -100,6 +107,7 @@ describe("with Better Auth mounted (P1-06)", () => {
         ...IDENTITY_ROUTES,
         { method: "GET", path: "/v1/audit-log" },
         ...INVITATION_ROUTES,
+        ...RESET_LINK_ROUTES,
       ]);
     } finally {
       await runtime.close();

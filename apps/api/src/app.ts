@@ -16,6 +16,7 @@
 //   6. 404 for everything else, then the single error handler
 import express, { type Express } from "express";
 import type { Db } from "@partnersync/db";
+import { unavailableResetAuth, type ResetAuth } from "./auth/reset-token.js";
 import type { Config } from "./config.js";
 import type { AppDeps } from "./deps.js";
 import { createLogger, type Logger } from "./logger.js";
@@ -44,6 +45,8 @@ export interface CreateAppOptions {
   sessionResolver: SessionResolver;
   /** Default: ps_identity.get_membership through `db`, on every request. */
   membershipResolver?: MembershipResolver;
+  /** Better Auth, for the reset links (P1-09). Default: an object whose every call fails. */
+  auth?: ResetAuth;
   logger?: Logger;
   now?: () => Date;
   /** Overrides for the limits of the routes that name one (tests; the defaults are in rate-limit.ts). */
@@ -68,6 +71,7 @@ export function createApp(options: CreateAppOptions): Express {
     routeLimits: createRouteLimiters(options.routeLimits, options.rateLimitNow),
     sessionResolver: options.sessionResolver,
     membershipResolver: options.membershipResolver ?? createDbMembershipResolver(db),
+    auth: options.auth ?? unavailableResetAuth,
     routes,
   };
 

@@ -60,7 +60,7 @@ Better Auth 1.7.32 handles credentials, sessions and bearer tokens only. Organis
 | `src/auth/session-resolver.ts` | `auth.api.getSession` for the request pipeline; says `cookie` or `bearer`; passes the renewed cookie of a sliding session on |
 | `src/auth/invitation-gate.ts`  | the sign-up check for `SIGNUP_MODE=invitation`                                                                               |
 | `src/auth/bootstrap-scope.ts`  | the one in-process path past that gate, used only by `src/bootstrap.ts`                                                      |
-| `src/auth/reset-token.ts`      | `requestResetToken`: captures the reset token in memory for the call that asked (P1-09 builds on it)                         |
+| `src/auth/reset-token.ts`      | `requestResetToken`: captures the reset token in memory for the call that asked; `RESET_TOKEN_LIFETIME_SECONDS` (P1-09)      |
 | `src/auth/cli-config.ts`       | the config the Better Auth CLI `generate` reads (see "The committed SQL")                                                    |
 
 ### Endpoints under `/v1/auth`
@@ -120,7 +120,7 @@ unset BOOTSTRAP_ADMIN_PASSWORD BOOTSTRAP_DATABASE_URL
 - Rate limits are in memory and per address, per process (ADR 0025); there is no limit per account, so a guessing attack spread over many addresses is not slowed down.
 - Better Auth's passwords use its default scrypt settings; the minimum length is 12, the maximum 128.
 - Better Auth's own error bodies differ from the contract shape (`{ code, message }`).
-- The reset token lifetime is Better Auth's default (1 hour) until P1-09 decides what Admin reset links need.
+- The reset token lifetime is one hour, Better Auth's own default. P1-09 did not change it: `create-auth.ts` writes the same number out (`resetPasswordTokenExpiresIn: RESET_TOKEN_LIFETIME_SECONDS`), a test asserts it, and a reset link expires at the same moment as the token behind it.
 - Hosted behaviour through the real Supabase poolers is proven in P1-13, not here.
 
 ## Extension point for Better Auth
@@ -194,7 +194,7 @@ The function checks in this order: unknown token, the same person again, email, 
 
 A removed or demoted Admin's unused invitations are revoked by P1-07 (`invitation.revoked_creator_lost_admin`): preview is then 404 and accept is `410 invitation_revoked` for the matching person.
 
-After a successful `accepted` the route runs `AFTER_ACCEPT_HOOKS` (`src/invitations/after-accept.ts`). That list has one entry, a deliberate no-op: the seam where P1-09 cancels the person's open reset links in their other organisations.
+After a successful `accepted` the route runs `AFTER_ACCEPT_HOOKS` (`src/invitations/after-accept.ts`). That list has one entry: `cancelOpenResetLinksElsewhere` (P1-09, see "Admin reset links").
 
 ### Rate limits
 
@@ -215,6 +215,54 @@ CSRF: a request with a cookie session (accept) or with a `Cookie` header (previe
 - A token for a deleted organisation is not reachable: `invitations.organization_id` references the organisation with `ON DELETE RESTRICT` and no route deletes an organisation.
 
 Tests: `src/routes/invitations.test.ts` (no database: declarations, schemas, permissions, rate limits with a forged `X-Forwarded-For`, log scan), `src/invitations/invitations.db.test.ts` (every route against the four roles, a non-member and a signed-out caller; every invitation case; simultaneous accepts, revokes and an accept racing a revoke; rollback when the audit row fails; the removed-person and removed-Admin cases) and `src/invitations/invitation-flow.db.test.ts` (the whole flow in invitation mode: bootstrap, invite, sign up, accept, change role, remove, 404 on the next request; sign-up succeeds but acceptance fails and the person retries). Both run directly and through the pooler.
+
+## Admin reset links (P1-09, ADR 0004 condition 3, ADR 0025)
+
+There is no email. An Admin creates a link for a member who belongs to no other organisation and hands it over by a channel of their own; the person uses it to set a new password. The code is in `src/reset-links/` and `src/routes/reset-links.ts`; the public Better Auth reset endpoints (`/request-password-reset`, `/reset-password`) and `GET /reset-password/:token` stay closed.
+
+| Method and path                        | Who may call it                    | Permission          | Errors                                                                                                              | Audit event                                                   |
+| -------------------------------------- | ---------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `POST /v1/members/:userId/reset-links` | Admin of the organisation (header) | `reset_link.create` | 400 header, 401, 403 (not an Admin), 404 (not a member here, or unknown), 409 `reset_not_allowed`, 429              | `reset_link.created`, and `reset_link.cancelled` (`replaced`) |
+| `POST /v1/reset-links/use`             | anyone holding a link (public)     | none: the secret    | 400 `reset_link_invalid` (every unusable link), 400 `validation_failed` (weak password or malformed body), 413, 429 | `reset_link.used` (actor: the person whose password changed)  |
+
+Create answers `201 { id, token, expiresAt }`; use answers `204`. Both set `Cache-Control: no-store` and `Referrer-Policy: no-referrer` on every response, error responses included (`middleware.ts`). Limits per address and per process: create 20 and use 10 per 10 minutes (`ROUTE_LIMIT_DEFAULTS`).
+
+### The token
+
+`<organisation id>.<link id>.<secret>` (`src/reset-links/token.ts`). The organisation id and link id say where to look and prove nothing; the secret is the token Better Auth issued for the person (24 characters of `A-Z a-z 0-9`). The token is returned ONCE, in the response that creates the link, and is only ever in a response or request BODY (never a URL, so never an access log or a Referer header).
+
+**What is stored: the SHA-256 of the secret only** (`reset_links.token_hash`, 32 bytes, unique; migration 0007). The secret itself is never stored, in our tables, the audit log or a log line, so a read of the database (a backup, an Admin with database access, an SQL injection) does not give anyone a usable link. Better Auth keeps its own copy of the token, hashed (`verification.storeIdentifier: "hashed"`). There is no encryption key, because nothing is stored in a form that needs one.
+
+Lifetime: one hour, Better Auth's own default (`RESET_TOKEN_LIFETIME_SECONDS`, see Known limits under Better Auth). `expires_at` is the application clock plus that lifetime; "expired" is checked against the same application clock (injectable in tests), while `used_at` and `cancelled_at` are the database's `now()`.
+
+### Creating a link
+
+1. The target must be a member of THIS organisation (`list_org_members`), else the usual 404.
+2. The target must belong to exactly one organisation, this one (`list_my_memberships`). A person in several organisations and an Admin who picks themselves get the same answer: `409 reset_not_allowed`, one fixed message, so a refusal never reveals that someone belongs to another organisation. Both questions are always asked, and Better Auth is not called for a refused request.
+3. `requestResetToken(auth, email)` calls `auth.api.requestPasswordReset` on the server, the token is captured in memory by `sendResetPassword` and never logged or stored. Better Auth writes its verification row in its own database BEFORE our transaction starts, so if our transaction then fails (a lost race, a failed audit insert), that token simply expires unused after an hour and nobody ever saw it.
+4. One transaction in the organisation: the caller's Admin role is read again under a share lock on the Admin rows (the locking order of `members/manage.ts`, so a demotion that is in flight cannot slip a link through and the two cannot deadlock), the target's membership is locked, the single-organisation rule is checked again, any open link of that membership is cancelled (`reset_link.cancelled`, reason `replaced`), the new link is inserted and `reset_link.created` is written (membership id and expiry only: no token, no hash, no email). An advisory lock per membership makes two simultaneous creates for one person run one after the other, so exactly one link stays open.
+
+### Using a link
+
+Public, no session; the organisation comes from the token and everything runs inside `withOrg(<that organisation>)`. One transaction, in this order (`reset-links/use.ts`): parse the token strictly, load the link and its membership, compare `sha256(secret)` with `token_hash` in constant time, check not used, not cancelled and not expired, recheck NOW that the person belongs to exactly this one organisation, check the new password against the sign-up rules (12 to 128 characters), CLAIM the link with one conditional `UPDATE ... SET used_at = now() WHERE used_at IS NULL AND cancelled_at IS NULL AND expires_at > <now>` (two simultaneous uses cannot both win), write `reset_link.used`, then call `auth.api.resetPassword`. Better Auth consumes its own single-use token, sets the password and deletes every session of the person in one transaction of its own (`revokeSessionsOnPasswordReset: true`). If it refuses, our transaction rolls back, so the claim and the audit row vanish and a failed reset does not consume the link. (The brief asked to "compensate by setting `used_at` back"; a rollback does the same with no window in which a crash leaves a consumed link.) The actor of `reset_link.used` is the membership's own user id read from the database row, never from the request: this route has no session, which is the one documented exception to "the actor comes from the session".
+
+**The generic failure.** A malformed token, an unknown link, a wrong secret, a used, cancelled or expired link, a person who is now in several organisations or was removed (their link rows go with the membership) and a refusal by Better Auth are ALL `400 reset_link_invalid` with the message "This reset link is not valid", so nothing tells an outsider why. The only different answer is a password that breaks the rules: `400 validation_failed`, and only after the link has been checked, so it needs a valid link and does not consume it.
+
+### Cancellation when a person joins another organisation
+
+After a successful accept, `cancelOpenResetLinksElsewhere` (`invitations/after-accept.ts`) cancels the person's open links in each OTHER organisation they belong to, one transaction per organisation, with one `reset_link.cancelled` row per link (reason `joined_another_org`, actor: the person who joined). Open means not used, not cancelled and not expired. This is cleanup: the recheck when a link is used is the guarantee. A failure of the cleanup never fails the accept (the invitation is consumed already); it is logged as the event `reset_link.cleanup_failed` with the request id only.
+
+### Known limits
+
+- **An Admin who creates a link can use it themselves** and so choose the person's password and sign in as them. The audit log shows it (`reset_link.created` by the Admin, `reset_link.used` with the member as actor, and the member's sessions are all revoked), and a test documents it, but nothing prevents it. This is the accepted trade-off of a link without email (ADR 0004).
+- The link is a bearer credential: whoever holds the token and uses it first wins. It is shown once; if it is lost, the Admin creates a new one (which cancels the old one).
+- The single-organisation recheck is a point-in-time check inside the transaction. A person who accepts an invitation into a second organisation in the same instant a link is being used can still finish that one use.
+- Better Auth commits the new password before our transaction commits. If the database connection is lost in that instant, the password is changed, the link row stays unused and there is no `reset_link.used` row; the link cannot be used again (Better Auth's token is gone).
+- The refusal of create is identical for every reason, but the response time is not measured: an Admin cannot learn from the body whether a person is in another organisation, and the timing difference between the two refusals is one extra query.
+- Better Auth's own token for a replaced or cancelled link stays in its verification table until it expires (one hour). It cannot be used: the public endpoint is closed and our route needs the matching link row.
+- Limits are per address and per process; several instances multiply them.
+
+Tests: `src/reset-links/token.test.ts` and `src/routes/reset-links.test.ts` (no database: token shape, declarations, the permission pipeline, CSRF, rate limits with a forged `X-Forwarded-For`) and `src/reset-links/reset-links.db.test.ts` (the real Better Auth and a migrated throwaway database, directly and through the pooler: every role, a non-member and a signed-out caller; the refusals compared body for body; the stored row and audit rows; replacement; simultaneous creates and simultaneous uses over many rounds; expiry by the clock; binding of a secret to its link, organisation and person; tampered and malformed tokens; weak passwords; the several-organisations recheck; cancellation when joining another organisation and the failure of that cleanup; the blocked GET route with a real secret; sessions revoked and the new password working; audit failures; no secret in the log or an audit row).
 
 ## Audit log (P1-10, ADR 0015)
 

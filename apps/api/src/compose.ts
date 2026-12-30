@@ -60,6 +60,7 @@ export function composeApp(config: Config, options: ComposeOptions = {}): Runtim
     db,
     logger,
     sessionResolver: createSessionResolver(auth),
+    auth,
     ...(options.clock !== undefined ? { now: options.clock } : {}),
     ...(options.routeLimits !== undefined ? { routeLimits: options.routeLimits } : {}),
     ...(options.now !== undefined ? { rateLimitNow: options.now } : {}),

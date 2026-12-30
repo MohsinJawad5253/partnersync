@@ -27,12 +27,13 @@ import { scrubString, type Logger } from "../logger.js";
 import { inBootstrapScope } from "./bootstrap-scope.js";
 import { AUTH_BASE_PATH, DISABLED_AUTH_PATHS } from "./endpoints.js";
 import { INVITATION_HEADER, type InvitationCheck } from "./invitation-gate.js";
-import { captureResetToken } from "./reset-token.js";
+import { captureResetToken, RESET_TOKEN_LIFETIME_SECONDS } from "./reset-token.js";
 
 /** 7 days, sliding: a session used after `updateAge` is extended to a full `expiresIn` again (task P1-06). */
 export const SESSION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 7;
 export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
 export const MIN_PASSWORD_LENGTH = 12;
+export const MAX_PASSWORD_LENGTH = 128;
 export const MIN_SECRET_BYTES = 32;
 
 export type AuthConfig = Pick<
@@ -98,7 +99,9 @@ export function buildAuthOptions(deps: AuthDeps): BetterAuthOptions {
       enabled: true,
       autoSignIn: true,
       minPasswordLength: MIN_PASSWORD_LENGTH,
-      maxPasswordLength: 128,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
+      // One hour, Better Auth's own default, written out so the reset links of P1-09 read the same number.
+      resetPasswordTokenExpiresIn: RESET_TOKEN_LIFETIME_SECONDS,
       // Every session of the person ends when a reset finishes (ADR 0004). With database transactions on, the password
       // change and the revocation are one transaction (init-options.d.mts, `revokeSessionsOnPasswordReset`).
       revokeSessionsOnPasswordReset: true,

@@ -93,6 +93,10 @@ export const ROUTE_LIMIT_DEFAULTS = Object.freeze({
   invitationPreview: { limit: 30, windowMs: 10 * 60_000 },
   /** Accepting needs a session, so this guards the signed-in guesser. Few honest retries are needed. */
   invitationAccept: { limit: 10, windowMs: 10 * 60_000 },
+  /** An Admin creates a reset link now and then (P1-09). The route needs an Admin session, so this is a modest cap. */
+  resetLinkCreate: { limit: 20, windowMs: 10 * 60_000 },
+  /** Using a link is public (the secret is the credential): few honest tries, and a script that guesses is slowed. */
+  resetLinkUse: { limit: 10, windowMs: 10 * 60_000 },
 });
 
 export type RouteLimitName = keyof typeof ROUTE_LIMIT_DEFAULTS;

@@ -11,6 +11,7 @@ import {
 } from "./invitations.js";
 import { changeMemberRoleRoute, listMembers, removeMemberRoute } from "./members.js";
 import { getMe, getOrganization, listMyOrganizations } from "./me.js";
+import { createResetLinkRoute, useResetLinkRoute } from "./reset-links.js";
 import { health, openapi } from "./system.js";
 
 export const appRoutes: readonly RouteDefinition[] = [
@@ -28,4 +29,6 @@ export const appRoutes: readonly RouteDefinition[] = [
   revokeInvitationRoute,
   previewInvitationRoute,
   acceptInvitationRoute,
+  createResetLinkRoute,
+  useResetLinkRoute,
 ];

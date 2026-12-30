@@ -23,6 +23,8 @@ const HIGH_LIMITS = {
 const HIGH_ROUTE_LIMITS = {
   invitationPreview: { limit: 100_000, windowMs: 60_000 },
   invitationAccept: { limit: 100_000, windowMs: 60_000 },
+  resetLinkCreate: { limit: 100_000, windowMs: 60_000 },
+  resetLinkUse: { limit: 100_000, windowMs: 60_000 },
 };
 
 export const PASSWORD = "correct-horse-battery-1";

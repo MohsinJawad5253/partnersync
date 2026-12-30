@@ -63,6 +63,7 @@ export async function acceptInvitation(
   deps: AppDeps,
   userId: string,
   token: string,
+  requestId = "unknown",
 ): Promise<AcceptInvitationResponse> {
   const { rows } = await deps.db.query<{
     status: string;
@@ -79,8 +80,15 @@ export async function acceptInvitation(
     case "accepted": {
       const organizationId = row.organization_id;
       if (organizationId === null) throw new Error("accept_invitation returned no organisation");
-      // The acceptance is committed. Cleanup that P1-09 fills in (see after-accept.ts).
-      for (const hook of AFTER_ACCEPT_HOOKS) await hook(deps, { userId, organizationId });
+      // The acceptance is committed. The cleanup never fails the accept (see after-accept.ts); the catch is a second
+      // barrier for a hook that was written without one.
+      for (const hook of AFTER_ACCEPT_HOOKS) {
+        try {
+          await hook(deps, { userId, organizationId, requestId });
+        } catch {
+          deps.logger.error("after_accept_hook_failed", { requestId });
+        }
+      }
       return { organizationId, role: asRole(row.role) };
     }
     case "already_accepted": {

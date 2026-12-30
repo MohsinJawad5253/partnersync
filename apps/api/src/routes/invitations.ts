@@ -96,5 +96,5 @@ export const acceptInvitationRoute = defineRoute({
     "invitation_expired",
     "invitation_revoked",
   ],
-  handler: (ctx) => acceptInvitation(ctx.deps, ctx.session.userId, ctx.body.token),
+  handler: (ctx) => acceptInvitation(ctx.deps, ctx.session.userId, ctx.body.token, ctx.requestId),
 });

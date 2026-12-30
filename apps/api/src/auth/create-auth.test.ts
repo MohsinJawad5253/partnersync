@@ -11,13 +11,14 @@ import { runInBootstrapScope } from "./bootstrap-scope.js";
 import {
   AuthConfigError,
   buildAuthOptions,
+  MAX_PASSWORD_LENGTH,
   SESSION_EXPIRES_IN_SECONDS,
   SESSION_UPDATE_AGE_SECONDS,
   type AuthConfig,
 } from "./create-auth.js";
 import { DISABLED_AUTH_PATHS } from "./endpoints.js";
 import type { InvitationCheck } from "./invitation-gate.js";
-import { captureResetToken } from "./reset-token.js";
+import { captureResetToken, RESET_TOKEN_LIFETIME_SECONDS } from "./reset-token.js";
 
 const database = createAuthDatabase({ connectionString: "postgres://x:y@127.0.0.1:1/none" });
 afterAll(() => database.end());
@@ -119,6 +120,10 @@ describe("the rest of the P1-06 configuration", () => {
     expect(emailAndPassword?.minPasswordLength).toBe(12);
     expect(emailAndPassword?.revokeSessionsOnPasswordReset).toBe(true);
     expect(emailAndPassword?.sendResetPassword).toBe(captureResetToken);
+    // P1-09: the reset link expires with the Better Auth token behind it; the lifetime is one hour (its default).
+    expect(emailAndPassword?.maxPasswordLength).toBe(MAX_PASSWORD_LENGTH);
+    expect(emailAndPassword?.resetPasswordTokenExpiresIn).toBe(RESET_TOKEN_LIFETIME_SECONDS);
+    expect(RESET_TOKEN_LIFETIME_SECONDS).toBe(3600);
     expect(emailAndPassword?.requireEmailVerification).not.toBe(true);
     expect(emailAndPassword?.disableSignUp).not.toBe(true);
   });

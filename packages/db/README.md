@@ -33,6 +33,8 @@ Migrations `0002` to `0005` hold the Better Auth tables (`ps_auth`), the identit
 
 Migration `0006_member_grants.sql` (P1-07, ADR 0025) adds, for the app role only and always with a row policy limited to the organisation of the transaction: `UPDATE (role)` and `DELETE` on `memberships`, `UPDATE (revoked_at)` on `invitations`, and it changes the foreign key `reset_links_membership_fk` to `ON DELETE CASCADE` (the history is kept in the audit log). No function is added.
 
+Migration `0007_reset_link_grants.sql` (P1-09, ADR 0025) adds the column `reset_links.token_hash bytea not null` (32 bytes, unique; the table was empty everywhere because no code could write to it before) and gives the app role `INSERT` and `UPDATE (used_at, cancelled_at)` on `reset_links`, each with a row policy limited to the organisation of the transaction. There is no `DELETE` (rows go only with the membership, 0006). No function is added.
+
 - `list_my_memberships(user)`, `get_membership(user, organization)`, `list_org_members(user, organization)`, `preview_invitation(token_hash)`, `accept_invitation(token_hash, user)`: executable by the app role.
 - `create_organization(user, name)`: executable by the migration role only (the bootstrap script). `tools/db-dev/local-grants.mjs` also grants it to the app role on a local database so that development is easy. Hosted never runs that script.
 

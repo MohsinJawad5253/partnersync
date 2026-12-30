@@ -14,6 +14,14 @@ interface Capture {
   token?: string;
 }
 
+/**
+ * How long Better Auth keeps a reset token valid: one hour, which is its own default (`resetPasswordTokenExpiresIn || 3600`
+ * in better-auth 1.7.32 dist/api/routes/password.mjs, read 2026-12-30). create-auth.ts sets the option to this constant
+ * explicitly, so the value cannot drift, and the reset links of P1-09 expire at the same moment as the token behind them.
+ * The value is NOT changed by P1-09.
+ */
+export const RESET_TOKEN_LIFETIME_SECONDS = 60 * 60;
+
 const captures = new AsyncLocalStorage<Capture>();
 
 /** The `sendResetPassword` callback given to Better Auth. */
@@ -28,6 +36,24 @@ export interface ResetRequester {
     requestPasswordReset(input: { body: { email: string } }): Promise<unknown>;
   };
 }
+
+/**
+ * What the reset-link routes (P1-09) need of Better Auth: ask for a token, and finish a reset with one. Both are server
+ * side calls; the matching HTTP endpoints stay switched off (auth/endpoints.ts). The real `auth` object fits.
+ */
+export interface ResetAuth extends ResetRequester {
+  api: ResetRequester["api"] & {
+    resetPassword(input: { body: { token: string; newPassword: string } }): Promise<unknown>;
+  };
+}
+
+/** Used when an application is built without Better Auth (unit tests): any use fails closed. */
+export const unavailableResetAuth: ResetAuth = {
+  api: {
+    requestPasswordReset: () => Promise.reject(new Error("Better Auth is not configured")),
+    resetPassword: () => Promise.reject(new Error("Better Auth is not configured")),
+  },
+};
 
 /**
  * Asks Better Auth for a reset token for this email and returns it, or null when no user has that email (Better Auth

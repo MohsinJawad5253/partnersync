@@ -172,7 +172,7 @@ describe("row-level security on every ps_app table, as the app role", () => {
     );
   });
 
-  it.each(["organizations", "memberships", "reset_links"])(
+  it.each(["organizations", "memberships"])(
     "the app role cannot INSERT into %s (SQLSTATE 42501)",
     async (table) => {
       await expectError(
@@ -338,9 +338,9 @@ describe("constraints and composite foreign keys (as the superuser, which RLS do
   it("rejects a reset link that points at another organisation's membership (SQLSTATE 23503)", async () => {
     const insertLink = (org: string, membership: string) =>
       fx.admin(
-        `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at)
-         values ($1, $2, 'user1', now() + interval '1 day')`,
-        [org, membership],
+        `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at, token_hash)
+         values ($1, $2, 'user1', now() + interval '1 day', $3)`,
+        [org, membership, sha256(newToken())],
       );
     await expectError(insertLink(w.orgA, w.memberships["B:user3"] ?? ""), {
       code: "23503",
@@ -354,9 +354,9 @@ describe("constraints and composite foreign keys (as the superuser, which RLS do
     await insertLink(w.orgA, w.memberships["A:user1"] ?? "");
     await expectError(
       fx.admin(
-        `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at, used_at, cancelled_at)
-         values ($1, $2, 'user1', now(), now(), now())`,
-        [w.orgA, w.memberships["A:user1"] ?? ""],
+        `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at, used_at, cancelled_at, token_hash)
+         values ($1, $2, 'user1', now(), now(), now(), $3)`,
+        [w.orgA, w.memberships["A:user1"] ?? "", sha256(newToken())],
       ),
       { code: "23514", constraint: "reset_links_not_both_check" },
     );
@@ -518,6 +518,7 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
       `${app} ps_app.invitations INSERT`,
       `${app} ps_app.audit_log INSERT`,
       `${app} ps_app.memberships DELETE`,
+      `${app} ps_app.reset_links INSERT`,
       `${definer} ps_app.organizations SELECT`,
       `${definer} ps_app.organizations INSERT`,
       `${definer} ps_app.memberships SELECT`,
@@ -670,6 +671,8 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
         `invitations:INSERT:${app}`,
         `invitations:UPDATE:${app}`,
         `reset_links:SELECT:${app}`,
+        `reset_links:INSERT:${app}`,
+        `reset_links:UPDATE:${app}`,
         `audit_log:SELECT:${app}`,
         `audit_log:INSERT:${app}`,
         `organizations:SELECT:${definer}`,
@@ -753,7 +756,7 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
 });
 
 describe("member management grants of migration 0006 (P1-07), as the app role", () => {
-  it("holds UPDATE on exactly memberships.role and invitations.revoked_at, and DELETE on memberships only", async () => {
+  it("holds UPDATE on exactly memberships.role, invitations.revoked_at and the two reset-link columns of 0007, and DELETE on memberships only", async () => {
     const { app } = fx.roles;
     const cols = await fx.admin<{ c: string; ok: boolean }>(
       `select c.relname || '.' || a.attname as c, has_column_privilege($1, a.attrelid, a.attname, 'UPDATE') as ok
@@ -766,7 +769,12 @@ describe("member management grants of migration 0006 (P1-07), as the app role", 
         .filter((r) => r.ok)
         .map((r) => r.c)
         .sort(),
-    ).toEqual(["invitations.revoked_at", "memberships.role"]);
+    ).toEqual([
+      "invitations.revoked_at",
+      "memberships.role",
+      "reset_links.cancelled_at",
+      "reset_links.used_at",
+    ]);
     const tables = await fx.admin<{ t: string; ok: boolean }>(
       `select c.relname as t, has_table_privilege($1, c.oid, 'DELETE') as ok
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -926,6 +934,135 @@ describe("member management grants of migration 0006 (P1-07), as the app role", 
       "REFERENCES ps_app.memberships(organization_id, id) ON DELETE CASCADE",
     );
     expect(rows[1]?.def).toContain("ON DELETE RESTRICT");
+  });
+});
+
+describe("reset-link grants of migration 0007 (P1-09), as the app role", () => {
+  const insertLink = (tx: Tx, org: string, membership: string, hash: Buffer | null) =>
+    tx.query<{ id: string }>(
+      `insert into ps_app.reset_links (organization_id, membership_id, created_by_user_id, expires_at, token_hash)
+       values ($1, $2, 'user1', now() + interval '1 hour', $3) returning id`,
+      [org, membership, hash],
+    );
+
+  it("inserts a link for a member of its own organisation (a 32-byte hash) and reads it back", async () => {
+    const out = await rolledBack(w.orgA, async (tx) => {
+      const r = await insertLink(tx, w.orgA, w.memberships["A:user2"] ?? "", sha256(newToken()));
+      const row = await tx.query<{ n: number }>(
+        "select octet_length(token_hash)::int as n from ps_app.reset_links where id = $1",
+        [r.rows[0]?.id],
+      );
+      return { inserted: r.rowCount, size: row.rows[0]?.n };
+    });
+    expect(out).toEqual({ inserted: 1, size: 32 });
+  });
+
+  it("refuses an insert for another organisation or with no organisation (row-level security, SQLSTATE 42501)", async () => {
+    await expectError(
+      rolledBack(w.orgA, (tx) =>
+        insertLink(tx, w.orgB, w.memberships["B:user3"] ?? "", sha256(newToken())),
+      ),
+      { code: "42501", message: 'row-level security policy for table "reset_links"' },
+    );
+    await expectError(
+      rolledBack(null, (tx) =>
+        insertLink(tx, w.orgA, w.memberships["A:user2"] ?? "", sha256(newToken())),
+      ),
+      { code: "42501", message: 'row-level security policy for table "reset_links"' },
+    );
+    // Own organisation in the setting, another organisation's membership in the row: the composite foreign key refuses.
+    await expectError(
+      rolledBack(w.orgA, (tx) =>
+        insertLink(tx, w.orgA, w.memberships["B:user3"] ?? "", sha256(newToken())),
+      ),
+      { code: "23503", constraint: "reset_links_membership_fk" },
+    );
+  });
+
+  it("enforces the token_hash constraints: 32 bytes, not null, unique", async () => {
+    const membership = w.memberships["A:user2"] ?? "";
+    for (const bad of [Buffer.alloc(0), Buffer.alloc(31, 1), Buffer.alloc(33, 1)]) {
+      await expectError(
+        rolledBack(w.orgA, (tx) => insertLink(tx, w.orgA, membership, bad)),
+        { code: "23514", constraint: "reset_links_token_hash_check" },
+      );
+    }
+    await expectError(
+      rolledBack(w.orgA, (tx) => insertLink(tx, w.orgA, membership, null)),
+      { code: "23502" },
+    );
+    await expectError(
+      rolledBack(w.orgA, async (tx) => {
+        const hash = sha256(newToken());
+        await insertLink(tx, w.orgA, membership, hash);
+        await insertLink(tx, w.orgA, membership, hash);
+      }),
+      { code: "23505", constraint: "reset_links_token_hash_key" },
+    );
+  });
+
+  it.each([
+    "id = gen_random_uuid()",
+    "organization_id = gen_random_uuid()",
+    "membership_id = gen_random_uuid()",
+    "created_by_user_id = 'user9'",
+    "created_at = now()",
+    "expires_at = now() + interval '9 days'",
+    "token_hash = '\\x0000000000000000000000000000000000000000000000000000000000000000'::bytea",
+    "used_at = now(), expires_at = now()",
+  ])("refuses UPDATE of ps_app.reset_links SET %s (SQLSTATE 42501)", async (assignment) => {
+    await expectError(
+      rolledBack(w.orgA, (tx) => tx.query(`update ps_app.reset_links set ${assignment}`)),
+      { code: "42501", message: "permission denied for table reset_links" },
+    );
+  });
+
+  it("refuses DELETE and TRUNCATE (SQLSTATE 42501)", async () => {
+    for (const sql of ["delete from ps_app.reset_links", "truncate ps_app.reset_links"]) {
+      await expectError(
+        rolledBack(w.orgA, (tx) => tx.query(sql)),
+        { code: "42501", message: "permission denied for table reset_links" },
+      );
+    }
+    expect(await adminCount("reset_links", "id = $1", [w.resetA])).toBe(1);
+  });
+
+  it("sets used_at or cancelled_at inside its own organisation, never both (SQLSTATE 23514)", async () => {
+    const out = await rolledBack(w.orgA, async (tx) => {
+      const used = await tx.query("update ps_app.reset_links set used_at = now() where id = $1", [
+        w.resetA,
+      ]);
+      return used.rowCount;
+    });
+    expect(out).toBe(1);
+    const cancelled = await rolledBack(w.orgA, (tx) =>
+      tx.query("update ps_app.reset_links set cancelled_at = now() where id = $1", [w.resetA]),
+    );
+    expect(cancelled.rowCount).toBe(1);
+    await expectError(
+      rolledBack(w.orgA, (tx) =>
+        tx.query(
+          "update ps_app.reset_links set used_at = now(), cancelled_at = now() where id = $1",
+          [w.resetA],
+        ),
+      ),
+      { code: "23514", constraint: "reset_links_not_both_check" },
+    );
+  });
+
+  it("cannot update another organisation's link, and with no organisation nothing matches", async () => {
+    const sql = "update ps_app.reset_links set cancelled_at = now() where id = $1";
+    expect((await rolledBack(w.orgA, (tx) => tx.query(sql, [w.resetB]))).rowCount).toBe(0);
+    expect((await rolledBack(null, (tx) => tx.query(sql, [w.resetB]))).rowCount).toBe(0);
+    // The same statement in the matching organisation does hit the row (the test is not vacuous).
+    expect((await rolledBack(w.orgB, (tx) => tx.query(sql, [w.resetB]))).rowCount).toBe(1);
+    // A blanket update in A touches A's rows only.
+    const blanket = await rolledBack(w.orgA, async (tx) => {
+      const r = await tx.query("update ps_app.reset_links set cancelled_at = now()");
+      return r.rowCount;
+    });
+    expect(blanket).toBe(await adminCount("reset_links", "organization_id = $1", [w.orgA]));
+    expect(await adminCount("reset_links", "cancelled_at is not null")).toBe(0);
   });
 });
 

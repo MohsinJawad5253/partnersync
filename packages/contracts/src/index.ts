@@ -6,6 +6,7 @@ import { z } from "zod";
 export * from "./audit.js";
 export * from "./identity.js";
 export * from "./invitations.js";
+export * from "./reset-links.js";
 
 /** The only place the API reads the organisation from (ADR 0025, step 2). Never the path, the query or the body. */
 export const ORGANIZATION_HEADER = "X-Organization-Id";
@@ -33,6 +34,8 @@ export const ERROR_CODES = [
   "invitation_used",
   "invitation_email_mismatch",
   "already_member",
+  "reset_not_allowed",
+  "reset_link_invalid",
   "payload_too_large",
   "rate_limited",
   "internal",
@@ -63,6 +66,16 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = Object.freeze({
   invitation_email_mismatch: 403,
   /** Accepting: the person already belongs to the organisation (P1-08). The body names it, because they are a member. */
   already_member: 409,
+  /**
+   * Creating a reset link was refused (P1-09). One answer for every reason (the person belongs to another organisation,
+   * or the Admin picked themselves), so the refusal does not reveal that someone belongs to another organisation.
+   */
+  reset_not_allowed: 409,
+  /**
+   * Using a reset link failed (P1-09). One answer for every reason (malformed, unknown, wrong secret, used, cancelled,
+   * expired, the person is in several organisations or was removed), so nothing tells an outsider why.
+   */
+  reset_link_invalid: 400,
   payload_too_large: 413,
   rate_limited: 429,
   internal: 500,
