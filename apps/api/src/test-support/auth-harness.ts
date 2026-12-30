@@ -43,6 +43,9 @@ export interface HarnessOptions {
   clock?: () => Date;
   /** Migrate the fixture (default true). */
   migrate?: boolean;
+  /** Pool sizes of the app and auth databases. 1 forces every request to reuse the same connection (P1-11). */
+  appPoolSize?: number;
+  authPoolSize?: number;
 }
 
 export interface Harness {
@@ -92,6 +95,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       routeLimits: { ...HIGH_ROUTE_LIMITS, ...options.routeLimits },
       ...(options.now !== undefined ? { now: options.now } : {}),
       ...(options.clock !== undefined ? { clock: options.clock } : {}),
+      ...(options.appPoolSize !== undefined ? { appPoolSize: options.appPoolSize } : {}),
+      ...(options.authPoolSize !== undefined ? { authPoolSize: options.authPoolSize } : {}),
     });
     const watched: string[] = [];
     return {
