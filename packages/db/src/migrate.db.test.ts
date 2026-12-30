@@ -13,6 +13,7 @@ const ALL = [
   "0003_identity_tables.sql",
   "0004_identity_functions.sql",
   "0005_tighten_grants.sql",
+  "0006_member_grants.sql",
 ];
 const q = pg.escapeIdentifier;
 
@@ -138,18 +139,18 @@ describe("migrations as a non-superuser with CREATEROLE", () => {
 
   it("fails and names the file when an applied file is missing from disk", async () => {
     const dir = await copyOfMigrations();
-    await writeFile(join(dir, "0006_extra.sql"), "select 1;\n");
-    expect((await fx.migrate(dir)).applied).toEqual([...ALL, "0006_extra.sql"]);
-    await rm(join(dir, "0006_extra.sql"));
+    await writeFile(join(dir, "0007_extra.sql"), "select 1;\n");
+    expect((await fx.migrate(dir)).applied).toEqual([...ALL, "0007_extra.sql"]);
+    await rm(join(dir, "0007_extra.sql"));
     await expect(fx.migrate(dir)).rejects.toThrow(
-      "0006_extra.sql: applied earlier but the file is missing",
+      "0007_extra.sql: applied earlier but the file is missing",
     );
   });
 
   it("rolls a failing migration back completely and records nothing", async () => {
     const dir = await copyOfMigrations();
-    await writeFile(join(dir, "0006_bad.sql"), "create table ps_app.half (id int); select 1/0;\n");
-    await expect(fx.migrate(dir)).rejects.toThrow("0006_bad.sql failed");
+    await writeFile(join(dir, "0007_bad.sql"), "create table ps_app.half (id int); select 1/0;\n");
+    await expect(fx.migrate(dir)).rejects.toThrow("0007_bad.sql failed");
     expect(await recordedMigrations()).toEqual(ALL);
     const { rows } = await fx.admin("select 1 from pg_tables where tablename = 'half'");
     expect(rows).toHaveLength(0);

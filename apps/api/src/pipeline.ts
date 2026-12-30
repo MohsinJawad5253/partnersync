@@ -18,6 +18,11 @@ export interface ResolvedSession {
   /** How the caller authenticated. Only cookie sessions need CSRF protection. */
   via: SessionVia;
   /**
+   * The caller's own profile as the session library knows it (P1-07, for GET /v1/me). The app role cannot read the
+   * auth tables, so this is the only place the caller's name and email come from. Absent in tests that fake a session.
+   */
+  user?: { name: string; email: string };
+  /**
    * `Set-Cookie` lines the session library wants sent with the response (a sliding session gets a new cookie
    * lifetime). The route pipeline appends them to the response. Only for cookie sessions (P1-06).
    */

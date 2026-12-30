@@ -13,6 +13,16 @@ import { defineRoute, type RouteDefinition } from "./declare.js";
 import { appRoutes } from "./index.js";
 import { findRouteProblems, listRegisteredRoutes, type ExternalRoute } from "./inspect.js";
 
+/** The routes of P1-07 in registration order (between the system routes and the audit log). */
+const IDENTITY_ROUTES = [
+  { method: "GET", path: "/v1/me" },
+  { method: "GET", path: "/v1/organizations" },
+  { method: "GET", path: "/v1/organization" },
+  { method: "GET", path: "/v1/members" },
+  { method: "PATCH", path: "/v1/members/:userId" },
+  { method: "DELETE", path: "/v1/members/:userId" },
+];
+
 const noop = () => ({ ok: true as const });
 const response = z.strictObject({ ok: z.literal(true) });
 
@@ -39,6 +49,7 @@ describe("route coverage of the real application", () => {
       { method: "GET", path: "/v1/auth/reset-password/:token" },
       { method: "GET", path: "/v1/health" },
       { method: "GET", path: "/v1/openapi.json" },
+      ...IDENTITY_ROUTES,
       { method: "GET", path: "/v1/audit-log" },
     ]);
   });
@@ -76,6 +87,7 @@ describe("with Better Auth mounted (P1-06)", () => {
         { method: "*", path: "/v1/auth/*splat" },
         { method: "GET", path: "/v1/health" },
         { method: "GET", path: "/v1/openapi.json" },
+        ...IDENTITY_ROUTES,
         { method: "GET", path: "/v1/audit-log" },
       ]);
     } finally {

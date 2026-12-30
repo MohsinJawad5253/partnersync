@@ -31,6 +31,8 @@ node tools/db-dev/local-grants.mjs    # local development only, after the migrat
 
 Migrations `0002` to `0005` hold the Better Auth tables (`ps_auth`), the identity tables with row-level security (`ps_app`), the `ps_identity` functions and, in `0005`, two tighter grants: nobody (not even the owner) holds UPDATE, DELETE or TRUNCATE on `audit_log`, so an attempt fails with SQLSTATE 42501, and the definer may update only `accepted_at` and `accepted_by_user_id` on `invitations`. Every function is `SECURITY DEFINER`, owned by `partnersync_definer`, has a fixed `search_path` and no PUBLIC execute. The full list, with inputs, results, who may execute each one and the tables it touches, is in `decisions/0024-identity-data-model.md`:
 
+Migration `0006_member_grants.sql` (P1-07, ADR 0025) adds, for the app role only and always with a row policy limited to the organisation of the transaction: `UPDATE (role)` and `DELETE` on `memberships`, `UPDATE (revoked_at)` on `invitations`, and it changes the foreign key `reset_links_membership_fk` to `ON DELETE CASCADE` (the history is kept in the audit log). No function is added.
+
 - `list_my_memberships(user)`, `get_membership(user, organization)`, `list_org_members(user, organization)`, `preview_invitation(token_hash)`, `accept_invitation(token_hash, user)`: executable by the app role.
 - `create_organization(user, name)`: executable by the migration role only (the bootstrap script). `tools/db-dev/local-grants.mjs` also grants it to the app role on a local database so that development is easy. Hosted never runs that script.
 

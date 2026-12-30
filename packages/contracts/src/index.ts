@@ -4,6 +4,7 @@
 import { z } from "zod";
 
 export * from "./audit.js";
+export * from "./identity.js";
 
 /** The only place the API reads the organisation from (ADR 0025, step 2). Never the path, the query or the body. */
 export const ORGANIZATION_HEADER = "X-Organization-Id";
@@ -24,6 +25,7 @@ export const ERROR_CODES = [
   "origin_not_allowed",
   "not_found",
   "conflict",
+  "last_admin",
   "payload_too_large",
   "rate_limited",
   "internal",
@@ -40,6 +42,8 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = Object.freeze({
   origin_not_allowed: 403,
   not_found: 404,
   conflict: 409,
+  /** The change would leave the organisation without an Admin (P1-07). */
+  last_admin: 409,
   payload_too_large: 413,
   rate_limited: 429,
   internal: 500,

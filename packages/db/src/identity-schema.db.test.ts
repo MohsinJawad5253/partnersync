@@ -182,12 +182,15 @@ describe("row-level security on every ps_app table, as the app role", () => {
     },
   );
 
+  // 0006 gave the app role UPDATE (role) and DELETE on memberships and UPDATE (revoked_at) on invitations. What
+  // stays refused here is every statement the grants do not cover: UPDATE of created_at everywhere, DELETE
+  // everywhere except memberships, and TRUNCATE everywhere. The exact column list is asserted further down.
   describe.each(TABLES.map((t) => t.name))("%s", (table) => {
     it.each([
       ["UPDATE", `update ps_app.${table} set created_at = now()`],
-      ["DELETE", `delete from ps_app.${table}`],
+      ...(table === "memberships" ? [] : [["DELETE", `delete from ps_app.${table}`]]),
       ["TRUNCATE", `truncate ps_app.${table}`],
-    ])("the app role cannot %s (SQLSTATE 42501)", async (_command, sql) => {
+    ] as [string, string][])("the app role cannot %s (SQLSTATE 42501)", async (_command, sql) => {
       await expectError(
         rolledBack(w.orgA, (tx) => tx.query(sql)),
         { code: "42501", message: `permission denied for table ${table}` },
@@ -514,6 +517,7 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
       ),
       `${app} ps_app.invitations INSERT`,
       `${app} ps_app.audit_log INSERT`,
+      `${app} ps_app.memberships DELETE`,
       `${definer} ps_app.organizations SELECT`,
       `${definer} ps_app.organizations INSERT`,
       `${definer} ps_app.memberships SELECT`,
@@ -660,8 +664,11 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
       [
         `organizations:SELECT:${app}`,
         `memberships:SELECT:${app}`,
+        `memberships:UPDATE:${app}`,
+        `memberships:DELETE:${app}`,
         `invitations:SELECT:${app}`,
         `invitations:INSERT:${app}`,
+        `invitations:UPDATE:${app}`,
         `reset_links:SELECT:${app}`,
         `audit_log:SELECT:${app}`,
         `audit_log:INSERT:${app}`,
@@ -742,6 +749,183 @@ describe("grants and policies are exactly the list in ADR 0024", () => {
       { table_name: "user", columns: "id,name,email,emailVerified,image,createdAt,updatedAt" },
       { table_name: "verification", columns: "id,identifier,value,expiresAt,createdAt,updatedAt" },
     ]);
+  });
+});
+
+describe("member management grants of migration 0006 (P1-07), as the app role", () => {
+  it("holds UPDATE on exactly memberships.role and invitations.revoked_at, and DELETE on memberships only", async () => {
+    const { app } = fx.roles;
+    const cols = await fx.admin<{ c: string; ok: boolean }>(
+      `select c.relname || '.' || a.attname as c, has_column_privilege($1, a.attrelid, a.attname, 'UPDATE') as ok
+       from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'ps_app' and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped`,
+      [app],
+    );
+    expect(
+      cols.rows
+        .filter((r) => r.ok)
+        .map((r) => r.c)
+        .sort(),
+    ).toEqual(["invitations.revoked_at", "memberships.role"]);
+    const tables = await fx.admin<{ t: string; ok: boolean }>(
+      `select c.relname as t, has_table_privilege($1, c.oid, 'DELETE') as ok
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'ps_app' and c.relkind = 'r'`,
+      [app],
+    );
+    expect(
+      tables.rows
+        .filter((r) => r.ok)
+        .map((r) => r.t)
+        .sort(),
+    ).toEqual(["memberships"]);
+    // No table-level UPDATE anywhere, and no TRUNCATE.
+    const tableWide = await fx.admin<{ t: string; ok: boolean }>(
+      `select c.relname as t, has_table_privilege($1, c.oid, 'UPDATE, TRUNCATE') as ok
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'ps_app' and c.relkind = 'r'`,
+      [app],
+    );
+    expect(tableWide.rows.filter((r) => r.ok)).toEqual([]);
+  });
+
+  it("updates a role inside its own organisation and refuses a value outside the four roles (SQLSTATE 23514)", async () => {
+    const changed = await rolledBack(w.orgA, async (tx) => {
+      const r = await tx.query(`update ps_app.memberships set role = 'finance' where id = $1`, [
+        w.memberships["A:user2"],
+      ]);
+      const after = await tx.query<{ role: string }>(
+        "select role from ps_app.memberships where id = $1",
+        [w.memberships["A:user2"]],
+      );
+      return { count: r.rowCount, role: after.rows[0]?.role };
+    });
+    expect(changed).toEqual({ count: 1, role: "finance" });
+    await expectError(
+      rolledBack(w.orgA, (tx) =>
+        tx.query(`update ps_app.memberships set role = 'owner' where id = $1`, [
+          w.memberships["A:user2"],
+        ]),
+      ),
+      { code: "23514", constraint: "memberships_role_check" },
+    );
+  });
+
+  it.each([
+    ["memberships", "organization_id = $1"],
+    ["memberships", "user_id = 'user1'"],
+    ["memberships", "id = gen_random_uuid()"],
+    ["memberships", "created_at = now()"],
+    ["invitations", "organization_id = $1"],
+    ["invitations", "expires_at = now()"],
+    ["invitations", "role = 'admin'"],
+    ["invitations", "token_hash = '\\x00'::bytea"],
+    ["invitations", "invited_email = 'other@example.test'"],
+    ["invitations", "created_by_user_id = 'user9'"],
+    ["invitations", "accepted_at = now(), accepted_by_user_id = 'user2'"],
+  ])("refuses UPDATE of ps_app.%s SET %s (SQLSTATE 42501)", async (table, assignment) => {
+    await expectError(
+      rolledBack(w.orgA, (tx) =>
+        tx.query(
+          `update ps_app.${table} set ${assignment}`,
+          assignment.includes("$1") ? [w.orgB] : [],
+        ),
+      ),
+      { code: "42501", message: `permission denied for table ${table}` },
+    );
+  });
+
+  it("sets revoked_at on an invitation of its own organisation and nothing else changes", async () => {
+    const out = await rolledBack(w.orgA, async (tx) => {
+      const r = await tx.query(`update ps_app.invitations set revoked_at = now() where id = $1`, [
+        w.inviteA.id,
+      ]);
+      const row = await tx.query<{ revoked: boolean; role: string; accepted: boolean }>(
+        `select revoked_at is not null as revoked, role, accepted_at is not null as accepted
+         from ps_app.invitations where id = $1`,
+        [w.inviteA.id],
+      );
+      return { count: r.rowCount, row: row.rows[0] };
+    });
+    expect(out).toEqual({ count: 1, row: { revoked: true, role: "viewer", accepted: false } });
+  });
+
+  it("cannot change or delete another organisation's rows, and with no organisation nothing matches", async () => {
+    const attempts: [string, string, unknown[]][] = [
+      [
+        "memberships",
+        `update ps_app.memberships set role = 'viewer' where id = $1`,
+        [w.memberships["B:user3"]],
+      ],
+      ["memberships", `delete from ps_app.memberships where id = $1`, [w.memberships["B:user3"]]],
+      [
+        "invitations",
+        `update ps_app.invitations set revoked_at = now() where id = $1`,
+        [w.inviteB.id],
+      ],
+    ];
+    for (const [, sql, values] of attempts) {
+      expect((await rolledBack(w.orgA, (tx) => tx.query(sql, values))).rowCount).toBe(0);
+      expect((await rolledBack(null, (tx) => tx.query(sql, values))).rowCount).toBe(0);
+      // The same statement in the matching organisation does hit the row (the test is not vacuous).
+      expect((await rolledBack(w.orgB, (tx) => tx.query(sql, values))).rowCount).toBe(1);
+    }
+    // A blanket statement in A touches A's rows only.
+    const del = await rolledBack(w.orgA, async (tx) => {
+      const r = await tx.query("delete from ps_app.memberships");
+      const left = await tx.query("select 1 from ps_app.memberships");
+      return { deleted: r.rowCount, left: left.rowCount };
+    });
+    expect(del).toEqual({ deleted: 3, left: 0 });
+    expect(await adminCount("memberships", "organization_id = $1", [w.orgB])).toBe(2);
+    // An UPDATE cannot move a row into another organisation: organization_id is not updatable at all (above), so
+    // WITH CHECK is a second barrier that only a superuser's grant change could reach.
+  });
+
+  it("locks the Admin rows with SELECT ... FOR UPDATE inside its own organisation", async () => {
+    const rows = await rolledBack(w.orgA, (tx) =>
+      tx.query<{ user_id: string }>(
+        "select user_id from ps_app.memberships where role = 'admin' order by id for update",
+      ),
+    );
+    expect(rows.rows).toEqual([{ user_id: "user1" }]);
+  });
+
+  it("removes a member and cascades to their reset links (ON DELETE CASCADE, 0006)", async () => {
+    const before = await adminCount("reset_links", "membership_id = $1", [
+      w.memberships["A:user2"],
+    ]);
+    expect(before).toBeGreaterThan(0);
+    const out = await rolledBack(w.orgA, async (tx) => {
+      const d = await tx.query("delete from ps_app.memberships where id = $1", [
+        w.memberships["A:user2"],
+      ]);
+      const links = await tx.query("select 1 from ps_app.reset_links where membership_id = $1", [
+        w.memberships["A:user2"],
+      ]);
+      return { deleted: d.rowCount, links: links.rowCount };
+    });
+    expect(out).toEqual({ deleted: 1, links: 0 });
+    // Rolled back: the member and the link are still there.
+    expect(await adminCount("reset_links", "membership_id = $1", [w.memberships["A:user2"]])).toBe(
+      before,
+    );
+  });
+
+  it("keeps the foreign key's name and columns and changes only the delete action", async () => {
+    const { rows } = await fx.admin<{ conname: string; def: string }>(
+      `select conname, pg_get_constraintdef(oid) as def from pg_constraint
+       where conrelid = 'ps_app.reset_links'::regclass and contype = 'f' order by conname`,
+    );
+    expect(rows.map((r) => r.conname)).toEqual([
+      "reset_links_membership_fk",
+      "reset_links_organization_id_fkey",
+    ]);
+    expect(rows[0]?.def).toContain("FOREIGN KEY (organization_id, membership_id)");
+    expect(rows[0]?.def).toContain(
+      "REFERENCES ps_app.memberships(organization_id, id) ON DELETE CASCADE",
+    );
+    expect(rows[1]?.def).toContain("ON DELETE RESTRICT");
   });
 });
 

@@ -68,7 +68,8 @@ export const AUDIT_ALLOWLIST: Readonly<Record<AuditAction, AuditShape>> = {
   },
   "member.role_changed": {
     before: { membership_id: uuid, user_id: userId, role },
-    after: { membership_id: uuid, user_id: userId, role },
+    // invitations_revoked: set when an Admin is demoted (their open invitations are revoked with the change).
+    after: { membership_id: uuid, user_id: userId, role, invitations_revoked: count },
   },
   "member.removed": {
     before: { membership_id: uuid, user_id: userId, role },

@@ -127,6 +127,29 @@ unset BOOTSTRAP_ADMIN_PASSWORD BOOTSTRAP_DATABASE_URL
 
 `createApp({ mountBeforeBody })` calls your function with the Express app after the request id, headers, request log and the blocked routes, and before `express.json()`. `compose.ts` mounts Better Auth there with `mountAuth`. Whatever is mounted there is not covered by the pipeline: it must be listed as an `ExternalRoute` in the coverage test (`AUTH_EXTERNAL_ROUTES`) and bring its own CSRF and rate limit. `GET /v1/auth/reset-password/:token` is answered with the generic 404 before that point (`src/routes/blocked.ts`), tested with a valid token.
 
+## Organizations and members (P1-07)
+
+| Method and path              | Auth    | Permission           | Who may call it | Success | Errors                                                                              | Audit event                                                                                            |
+| ---------------------------- | ------- | -------------------- | --------------- | ------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `GET /v1/me`                 | session | none                 | any signed-in   | 200     | 401                                                                                 | none                                                                                                   |
+| `GET /v1/organizations`      | session | none                 | any signed-in   | 200     | 401                                                                                 | none                                                                                                   |
+| `GET /v1/organization`       | org     | `org.view`           | every role      | 200     | 400 header, 401, 404 not a member                                                   | none                                                                                                   |
+| `GET /v1/members`            | org     | `member.list`        | Admin           | 200     | 400 header, 401, 403, 404                                                           | none                                                                                                   |
+| `PATCH /v1/members/:userId`  | org     | `member.change_role` | Admin           | 200     | 400 header, body or id, 401, 403, 404 (also another organisation), 409 `last_admin` | `member.role_changed`; for a demoted Admin also `invitation.revoked_creator_lost_admin` per invitation |
+| `DELETE /v1/members/:userId` | org     | `member.remove`      | Admin           | 204     | 400 header or id, 401, 403, 404 (also another organisation), 409 `last_admin`       | `member.removed`; for a removed Admin also `invitation.revoked_creator_lost_admin` per invitation      |
+
+- `GET /v1/me` and `GET /v1/organizations` need a session but no organisation header. The caller's name and email come from the session (the app role cannot read the auth tables). `GET /v1/organizations` is `ps_identity.list_my_memberships`.
+- `GET /v1/members` is `ps_identity.list_org_members`, which only checks that the caller is a member of the organisation; the declared permission `member.list` is what keeps Program Manager, Finance and Viewer out (403).
+- `:userId` is the Better Auth user id (1 to 200 of `A-Z a-z 0-9 _ -`; anything else is 400). The target is looked up inside the organisation of the header under row-level security, so another organisation's user and an unknown user are the same 404.
+- PATCH body: `{ "role": "admin" | "program_manager" | "finance" | "viewer" }`, nothing else. The same role again is 200 with `changed: false`, writes nothing and no audit row.
+- Rules (`src/members/manage.ts`), one transaction, audit rows included:
+  - Last-Admin guard: every Admin row of the organisation is locked (`select ... for update`, ordered by id) first, then the Admins are counted in a second statement, and a change that would leave no Admin is `409 last_admin`. A person may remove or demote themselves when another Admin remains. After the lock the actor is read again (a removed actor gets 404, one who is no longer allowed 403), so a request that waited for the lock cannot act with a role it has lost.
+  - Removing or demoting an Admin revokes the pending invitations that person created in this organisation (not accepted, not revoked), one `invitation.revoked_creator_lost_admin` audit row each; `member.role_changed` and `member.removed` record the count (`invitations_revoked`). Changing a non-Admin touches no invitation.
+  - Removing a member deletes the membership; their reset-link rows go with it (`ON DELETE CASCADE`, migration 0006). `member.removed` records `reset_links_cancelled`, the number of open (unused, not cancelled, not expired) links the member had.
+  - No role or membership is cached: the next request of a removed person is 404 and of a demoted person 403.
+- Migration `0006_member_grants.sql` gives the app role `UPDATE (role)` and `DELETE` on `memberships`, `UPDATE (revoked_at)` on `invitations`, each with a policy limited to the organisation of the transaction, and changes the foreign key `reset_links_membership_fk` to `ON DELETE CASCADE`. Nothing else changes.
+- Tests: `src/members/members.db.test.ts` (`pnpm test:db`; real HTTP, directly and through the pooler), `src/routes/identity-routes.test.ts`, and `packages/db/src/identity-schema.db.test.ts` for the grants.
+
 ## Audit log (P1-10, ADR 0015)
 
 Every change to identity data writes an audit row in the same transaction. The table is append-only (migrations 0003 to 0005: no UPDATE, DELETE or TRUNCATE for any role, and triggers that raise `42501` for the owner). The code is in `src/audit/`.

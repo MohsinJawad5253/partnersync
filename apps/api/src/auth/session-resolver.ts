@@ -41,6 +41,7 @@ export function createSessionResolver(auth: Pick<PartnerSyncAuth, "api">): Sessi
     return {
       userId: session.user.id,
       via: bearerRequest ? "bearer" : "cookie",
+      user: { name: session.user.name, email: session.user.email },
       ...(setCookies.length > 0 ? { setCookies } : {}),
     };
   };

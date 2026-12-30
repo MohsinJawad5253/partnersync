@@ -10,7 +10,18 @@ function fakeAuth(
     calls.push(input);
     const headers = new Headers();
     for (const cookie of cookies) headers.append("set-cookie", cookie);
-    return { headers, response: answer };
+    // Better Auth's session carries the whole user; the resolver passes name and email on for GET /v1/me.
+    const response =
+      answer === null
+        ? null
+        : {
+            user: {
+              ...answer.user,
+              name: `Name of ${answer.user.id}`,
+              email: `${answer.user.id}@example.test`,
+            },
+          };
+    return { headers, response };
   });
   return { auth: { api: { getSession } } as never, calls };
 }
@@ -47,6 +58,7 @@ describe("createSessionResolver", () => {
     expect(session).toEqual({
       userId: "u1",
       via: "cookie",
+      user: { name: "Name of u1", email: "u1@example.test" },
       setCookies: ["better-auth.session_token=new; Max-Age=604800"],
     });
     expect(calls[0]?.headers.get("cookie")).toBe("a=b");
@@ -58,7 +70,12 @@ describe("createSessionResolver", () => {
     const session = await createSessionResolver(auth)({
       headers: { authorization: "Bearer abc.def", cookie: "better-auth.session_token=valid.sig" },
     });
-    expect(session).toEqual({ userId: "u2", via: "bearer" }); // no setCookies for a bearer caller
+    // no setCookies for a bearer caller
+    expect(session).toEqual({
+      userId: "u2",
+      via: "bearer",
+      user: { name: "Name of u2", email: "u2@example.test" },
+    });
     expect(calls[0]?.headers.get("cookie")).toBeNull();
     expect(calls[0]?.headers.get("authorization")).toBe("Bearer abc.def");
   });
