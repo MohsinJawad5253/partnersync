@@ -2,6 +2,13 @@
 // coverage test (routes/coverage.test.ts) then checks them against what Express really registered.
 import type { RouteDefinition } from "./declare.js";
 import { listAuditLog } from "./audit.js";
+import {
+  acceptInvitationRoute,
+  createInvitationRoute,
+  listInvitationsRoute,
+  previewInvitationRoute,
+  revokeInvitationRoute,
+} from "./invitations.js";
 import { changeMemberRoleRoute, listMembers, removeMemberRoute } from "./members.js";
 import { getMe, getOrganization, listMyOrganizations } from "./me.js";
 import { health, openapi } from "./system.js";
@@ -16,4 +23,9 @@ export const appRoutes: readonly RouteDefinition[] = [
   changeMemberRoleRoute,
   removeMemberRoute,
   listAuditLog,
+  createInvitationRoute,
+  listInvitationsRoute,
+  revokeInvitationRoute,
+  previewInvitationRoute,
+  acceptInvitationRoute,
 ];

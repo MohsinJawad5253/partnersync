@@ -16,7 +16,12 @@ export interface ComposeOptions {
   appPoolSize?: number;
   authPoolSize?: number;
   limits?: MountAuthOptions["limits"];
+  /** Limits of the declared routes that name one (invitation preview and accept). */
+  routeLimits?: CreateAppOptions["routeLimits"];
+  /** Milliseconds since the epoch, for every rate-limit window (sign-in and the declared routes). */
   now?: () => number;
+  /** The application clock (invitation expiry and status). Default: the system clock. */
+  clock?: () => Date;
   /** Routes added to the built-in ones (tests). */
   extraRoutes?: CreateAppOptions["extraRoutes"];
 }
@@ -55,6 +60,9 @@ export function composeApp(config: Config, options: ComposeOptions = {}): Runtim
     db,
     logger,
     sessionResolver: createSessionResolver(auth),
+    ...(options.clock !== undefined ? { now: options.clock } : {}),
+    ...(options.routeLimits !== undefined ? { routeLimits: options.routeLimits } : {}),
+    ...(options.now !== undefined ? { rateLimitNow: options.now } : {}),
     ...(options.extraRoutes !== undefined ? { extraRoutes: options.extraRoutes } : {}),
     mountBeforeBody: (expressApp) =>
       mountAuth(expressApp, {

@@ -5,6 +5,7 @@ import { z } from "zod";
 
 export * from "./audit.js";
 export * from "./identity.js";
+export * from "./invitations.js";
 
 /** The only place the API reads the organisation from (ADR 0025, step 2). Never the path, the query or the body. */
 export const ORGANIZATION_HEADER = "X-Organization-Id";
@@ -26,6 +27,12 @@ export const ERROR_CODES = [
   "not_found",
   "conflict",
   "last_admin",
+  "invitation_not_pending",
+  "invitation_expired",
+  "invitation_revoked",
+  "invitation_used",
+  "invitation_email_mismatch",
+  "already_member",
   "payload_too_large",
   "rate_limited",
   "internal",
@@ -44,6 +51,18 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = Object.freeze({
   conflict: 409,
   /** The change would leave the organisation without an Admin (P1-07). */
   last_admin: 409,
+  /** Revoking an invitation that was already accepted or already revoked (P1-08). */
+  invitation_not_pending: 409,
+  /** Accepting: the invitation is past its expiry (P1-08). */
+  invitation_expired: 410,
+  /** Accepting: an Admin revoked the invitation (P1-08). */
+  invitation_revoked: 410,
+  /** Accepting: someone else already used this invitation (P1-08). */
+  invitation_used: 409,
+  /** Accepting: the signed-in person's email is not the invited one (P1-08). */
+  invitation_email_mismatch: 403,
+  /** Accepting: the person already belongs to the organisation (P1-08). The body names it, because they are a member. */
+  already_member: 409,
   payload_too_large: 413,
   rate_limited: 429,
   internal: 500,
@@ -51,12 +70,16 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = Object.freeze({
 
 export const errorCodeSchema = z.enum(ERROR_CODES);
 
-/** Every failure body: `{ "error": { "code", "message", "requestId" } }`. The message never holds a token, password, cookie or full email. */
+/**
+ * Every failure body: `{ "error": { "code", "message", "requestId" } }`. The message never holds a token, password,
+ * cookie or full email. `details` is present only where a code says so (`already_member`: organizationId and role).
+ */
 export const errorBodySchema = z.strictObject({
   error: z.strictObject({
     code: errorCodeSchema,
     message: z.string(),
     requestId: z.string(),
+    details: z.record(z.string(), z.string()).optional(),
   }),
 });
 export type ErrorBody = z.infer<typeof errorBodySchema>;

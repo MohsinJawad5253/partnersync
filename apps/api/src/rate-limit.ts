@@ -83,6 +83,41 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
   };
 }
 
+/**
+ * Limits of declared routes, by name (P1-08). A route names its limit (`rateLimit: "invitationPreview"`) instead of
+ * holding a limiter, so every application instance (and every test app) gets its own counters; a limiter created at
+ * module load would be shared by all of them. Per address and per process, like the sign-in limits (auth/mount.ts).
+ */
+export const ROUTE_LIMIT_DEFAULTS = Object.freeze({
+  /** A person opens an invitation link once or twice; a script that tries tokens is slowed down. */
+  invitationPreview: { limit: 30, windowMs: 10 * 60_000 },
+  /** Accepting needs a session, so this guards the signed-in guesser. Few honest retries are needed. */
+  invitationAccept: { limit: 10, windowMs: 10 * 60_000 },
+});
+
+export type RouteLimitName = keyof typeof ROUTE_LIMIT_DEFAULTS;
+export type RouteLimits = Record<RouteLimitName, RateLimiter>;
+export type RouteLimitOptions = Partial<
+  Record<RouteLimitName, Pick<RateLimiterOptions, "limit" | "windowMs">>
+>;
+
+/** One limiter per named route limit. `now` (milliseconds) is injected so tests control the window. */
+export function createRouteLimiters(
+  overrides: RouteLimitOptions = {},
+  now?: () => number,
+): RouteLimits {
+  return Object.fromEntries(
+    (Object.keys(ROUTE_LIMIT_DEFAULTS) as RouteLimitName[]).map((name) => [
+      name,
+      createRateLimiter({
+        ...ROUTE_LIMIT_DEFAULTS[name],
+        ...overrides[name],
+        ...(now !== undefined ? { now } : {}),
+      }),
+    ]),
+  ) as RouteLimits;
+}
+
 /** Expands an IPv6 address to eight hextets, or null when it is not one. */
 function hextets(ip: string): string[] | null {
   const [head = "", tail, ...rest] = ip.split("::");

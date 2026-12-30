@@ -19,7 +19,7 @@
 // are refused here because the OpenAPI conversion does not support them.
 // Source: https://expressjs.com/en/guide/error-handling.html and https://expressjs.com/en/guide/migrating-5.html
 // (checked 2026-12-30).
-import { ORGANIZATION_HEADER } from "@partnersync/contracts";
+import { ORGANIZATION_HEADER, type ErrorCode } from "@partnersync/contracts";
 import type { Tx } from "@partnersync/db";
 import { isAction, type Action } from "@partnersync/domain";
 import type { Request, Response, Router } from "express";
@@ -34,7 +34,7 @@ import {
   type OrgContext,
   type ResolvedSession,
 } from "../pipeline.js";
-import { enforceRateLimit, type RateLimiter } from "../rate-limit.js";
+import { enforceRateLimit, type RateLimiter, type RouteLimitName } from "../rate-limit.js";
 
 export type AuthMode = "public" | "session" | "org";
 export type HttpMethod = "get" | "post" | "put" | "patch" | "delete";
@@ -85,8 +85,13 @@ interface RouteSpec<
   response?: R;
   /** Success status when `response` is set. Default 200. */
   status?: 200 | 201;
-  /** Checked first, keyed by client address. P1-06 and P1-08 give their public routes one. */
-  rateLimit?: RateLimiter;
+  /**
+   * Checked first, keyed by client address. A name (`RouteLimitName`, rate-limit.ts) takes the limiter of the running
+   * application (`deps.routeLimits`), so counters are never shared between applications; a limiter object is used as is.
+   */
+  rateLimit?: RateLimiter | RouteLimitName;
+  /** Error codes the handler itself can send besides the ones every route can (they appear in the OpenAPI document). */
+  errors?: readonly ErrorCode[];
   handler: (
     ctx: RouteContext<A, z.output<P>, z.output<Q>, z.output<B>>,
   ) => Promise<z.input<R>> | z.input<R>;
@@ -108,7 +113,8 @@ export interface RouteDefinition {
   readonly body: z.ZodType | undefined;
   readonly response: z.ZodType | undefined;
   readonly status: 200 | 201 | 204;
-  readonly rateLimit: RateLimiter | undefined;
+  readonly rateLimit: RateLimiter | RouteLimitName | undefined;
+  readonly errors: readonly ErrorCode[];
   readonly handler: (ctx: never) => unknown;
 }
 
@@ -197,6 +203,7 @@ export function defineRoute<
     response: spec.response,
     status: spec.response === undefined ? 204 : (spec.status ?? 200),
     rateLimit: spec.rateLimit,
+    errors: spec.errors ?? [],
     handler: spec.handler as (ctx: never) => unknown,
   };
   assertDeclaration(route);
@@ -221,7 +228,12 @@ async function run(
   req: Request,
   res: Response,
 ): Promise<void> {
-  if (route.rateLimit !== undefined) enforceRateLimit(route.rateLimit, req);
+  if (route.rateLimit !== undefined) {
+    enforceRateLimit(
+      typeof route.rateLimit === "string" ? deps.routeLimits[route.rateLimit] : route.rateLimit,
+      req,
+    );
+  }
 
   // 1. session
   let session: ResolvedSession | null = null;

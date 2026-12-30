@@ -31,6 +31,7 @@ import {
   type MembershipResolver,
   type SessionResolver,
 } from "./pipeline.js";
+import { createRouteLimiters, type RouteLimitOptions } from "./rate-limit.js";
 import { blockedAuthRoutes } from "./routes/blocked.js";
 import { mountRoutes, type RouteDefinition } from "./routes/declare.js";
 import { appRoutes } from "./routes/index.js";
@@ -45,6 +46,10 @@ export interface CreateAppOptions {
   membershipResolver?: MembershipResolver;
   logger?: Logger;
   now?: () => Date;
+  /** Overrides for the limits of the routes that name one (tests; the defaults are in rate-limit.ts). */
+  routeLimits?: RouteLimitOptions;
+  /** Milliseconds since the epoch for those limits' windows (tests). */
+  rateLimitNow?: () => number;
   /** Routes added to the built-in ones (tests use this; later tasks add theirs to routes/index.ts instead). */
   extraRoutes?: readonly RouteDefinition[];
   /** The extension point described at the top of this file. */
@@ -60,6 +65,7 @@ export function createApp(options: CreateAppOptions): Express {
     db,
     logger,
     now: options.now ?? (() => new Date()),
+    routeLimits: createRouteLimiters(options.routeLimits, options.rateLimitNow),
     sessionResolver: options.sessionResolver,
     membershipResolver: options.membershipResolver ?? createDbMembershipResolver(db),
     routes,

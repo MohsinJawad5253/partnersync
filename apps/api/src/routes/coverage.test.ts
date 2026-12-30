@@ -23,6 +23,15 @@ const IDENTITY_ROUTES = [
   { method: "DELETE", path: "/v1/members/:userId" },
 ];
 
+/** The routes of P1-08, registered after the audit log. */
+const INVITATION_ROUTES = [
+  { method: "POST", path: "/v1/invitations" },
+  { method: "GET", path: "/v1/invitations" },
+  { method: "POST", path: "/v1/invitations/:invitationId/revoke" },
+  { method: "POST", path: "/v1/invitations/preview" },
+  { method: "POST", path: "/v1/invitations/accept" },
+];
+
 const noop = () => ({ ok: true as const });
 const response = z.strictObject({ ok: z.literal(true) });
 
@@ -51,6 +60,7 @@ describe("route coverage of the real application", () => {
       { method: "GET", path: "/v1/openapi.json" },
       ...IDENTITY_ROUTES,
       { method: "GET", path: "/v1/audit-log" },
+      ...INVITATION_ROUTES,
     ]);
   });
 });
@@ -89,6 +99,7 @@ describe("with Better Auth mounted (P1-06)", () => {
         { method: "GET", path: "/v1/openapi.json" },
         ...IDENTITY_ROUTES,
         { method: "GET", path: "/v1/audit-log" },
+        ...INVITATION_ROUTES,
       ]);
     } finally {
       await runtime.close();

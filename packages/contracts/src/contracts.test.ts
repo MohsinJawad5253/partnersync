@@ -35,6 +35,32 @@ describe("contracts", () => {
     expect(errorBodySchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);
   });
 
+  it("an error body may carry string details (already_member) and nothing else extra", () => {
+    const body = {
+      error: {
+        code: "already_member",
+        message: "You already belong to this organisation",
+        requestId: "abc12345",
+        details: { organizationId: "11111111-1111-4111-8111-111111111111", role: "viewer" },
+      },
+    };
+    expect(errorBodySchema.safeParse(body).success).toBe(true);
+    expect(errorBodySchema.safeParse({ error: { ...body.error, details: { n: 1 } } }).success).toBe(
+      false,
+    );
+  });
+
+  it("the invitation error codes have the documented statuses", () => {
+    expect(ERROR_STATUS).toMatchObject({
+      invitation_not_pending: 409,
+      invitation_used: 409,
+      already_member: 409,
+      invitation_expired: 410,
+      invitation_revoked: 410,
+      invitation_email_mismatch: 403,
+    });
+  });
+
   it("the audit catalogue lists each action once, with one of the known entity types", () => {
     expect(new Set(AUDIT_ACTIONS).size).toBe(AUDIT_ACTIONS.length);
     for (const action of AUDIT_ACTIONS) {

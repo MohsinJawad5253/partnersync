@@ -57,8 +57,20 @@ export function requestLogger(logger: Logger): RequestHandler {
   };
 }
 
-export function errorBody(code: ErrorCode, message: string, requestId: string): ErrorBody {
-  return { error: { code, message, requestId } };
+export function errorBody(
+  code: ErrorCode,
+  message: string,
+  requestId: string,
+  details?: Readonly<Record<string, string>>,
+): ErrorBody {
+  return {
+    error: {
+      code,
+      message,
+      requestId,
+      ...(details !== undefined ? { details: { ...details } } : {}),
+    },
+  };
 }
 
 export const notFoundHandler: RequestHandler = (_req, _res, next) => next(notFound());
@@ -96,6 +108,6 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
     }
     const api = known ?? new ApiError("internal", "Something went wrong");
     for (const [name, value] of Object.entries(api.headers)) res.setHeader(name, value);
-    res.status(api.status).json(errorBody(api.code, api.message, id));
+    res.status(api.status).json(errorBody(api.code, api.message, id, api.details));
   };
 }

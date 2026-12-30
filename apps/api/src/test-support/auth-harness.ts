@@ -20,6 +20,11 @@ const HIGH_LIMITS = {
   session: { limit: 100_000, windowMs: 60_000 },
 };
 
+const HIGH_ROUTE_LIMITS = {
+  invitationPreview: { limit: 100_000, windowMs: 60_000 },
+  invitationAccept: { limit: 100_000, windowMs: 60_000 },
+};
+
 export const PASSWORD = "correct-horse-battery-1";
 export const OTHER_PASSWORD = "another-long-password-2";
 
@@ -29,7 +34,11 @@ export interface HarnessOptions {
   pooled?: boolean;
   env?: Record<string, string | undefined>;
   limits?: ComposeOptions["limits"];
+  /** Limits of the invitation preview and accept routes (default: out of the way, like `limits`). */
+  routeLimits?: ComposeOptions["routeLimits"];
   now?: () => number;
+  /** The application clock (invitation expiry and status). */
+  clock?: () => Date;
   /** Migrate the fixture (default true). */
   migrate?: boolean;
 }
@@ -78,7 +87,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       extraRoutes: testRoutes,
       // Tests make many requests from one address: the limits are out of the way unless a test sets its own.
       limits: { ...HIGH_LIMITS, ...options.limits },
+      routeLimits: { ...HIGH_ROUTE_LIMITS, ...options.routeLimits },
       ...(options.now !== undefined ? { now: options.now } : {}),
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
     });
     const watched: string[] = [];
     return {

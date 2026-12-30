@@ -33,6 +33,8 @@ const DESCRIPTIONS: Partial<Record<number, string>> = {
   401: "No valid session",
   403: "Not allowed",
   404: "Not found (also returned to a caller who is not a member of the organisation)",
+  409: "Conflict with the current state (for example invitation_not_pending, invitation_used, already_member)",
+  410: "The invitation has expired or was revoked",
   413: "The request body is too large",
   429: "Too many requests",
   500: "Unexpected error",
@@ -52,6 +54,7 @@ export function errorStatuses(route: RouteDefinition): number[] {
     statuses.add(ERROR_STATUS.not_found);
   }
   if (route.rateLimit) statuses.add(ERROR_STATUS.rate_limited);
+  for (const code of route.errors ?? []) statuses.add(ERROR_STATUS[code]);
   return [...statuses].sort();
 }
 

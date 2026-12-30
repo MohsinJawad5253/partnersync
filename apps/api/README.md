@@ -150,6 +150,72 @@ unset BOOTSTRAP_ADMIN_PASSWORD BOOTSTRAP_DATABASE_URL
 - Migration `0006_member_grants.sql` gives the app role `UPDATE (role)` and `DELETE` on `memberships`, `UPDATE (revoked_at)` on `invitations`, each with a policy limited to the organisation of the transaction, and changes the foreign key `reset_links_membership_fk` to `ON DELETE CASCADE`. Nothing else changes.
 - Tests: `src/members/members.db.test.ts` (`pnpm test:db`; real HTTP, directly and through the pooler), `src/routes/identity-routes.test.ts`, and `packages/db/src/identity-schema.db.test.ts` for the grants.
 
+## Invitations (P1-08)
+
+An Admin invites a person by email and role, the person previews the link, signs up (when sign-up is by invitation) and accepts. No email is sent: the Admin copies the token (or a link that carries it) to the person.
+
+| Method and path                             | Auth    | Permission          | Who may call it | Success | Errors                                                                                                                                                     | Audit event                                                    |
+| ------------------------------------------- | ------- | ------------------- | --------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `POST /v1/invitations`                      | org     | `member.invite`     | Admin           | 201     | 400 header or body, 401, 403, 404                                                                                                                          | `invitation.created`                                           |
+| `GET /v1/invitations`                       | org     | `invitation.list`   | Admin           | 200     | 400 header, query or cursor, 401, 403, 404                                                                                                                 | none                                                           |
+| `POST /v1/invitations/:invitationId/revoke` | org     | `invitation.revoke` | Admin           | 200     | 400 header or id, 401, 403, 404 (also another organisation), 409 `invitation_not_pending`                                                                  | `invitation.revoked`                                           |
+| `POST /v1/invitations/preview`              | public  | none                | anyone          | 200     | 400 body, 404 `not_found` (unknown, expired, revoked and used are the same answer), 429                                                                    | none                                                           |
+| `POST /v1/invitations/accept`               | session | none                | any signed-in   | 200     | 400, 401, 403 `invitation_email_mismatch` (or CSRF), 404, 409 `invitation_used` or `already_member`, 410 `invitation_expired` or `invitation_revoked`, 429 | `invitation.accepted` and `member.added` (by the SQL function) |
+
+- Create: body `{ email, role }` only (the organisation is the header, the creator is the session; any other field is 400). The email is validated and stored in lower case. The token is 256 bits from `crypto.randomBytes`, URL-safe base64 without padding (43 characters). Only its SHA-256 (32 bytes) is stored. Expiry is 7 days after the injected clock (UTC). The response is `{ id, token, role, expiresAt }`: the only place the token ever leaves the server. It never repeats the email. The audit row holds the invitation id, the role and the expiry, never the email, the token or the hash.
+- Create and revoke read the caller's role again inside their transaction (a share lock on their membership row). An Admin who is demoted or removed at the very moment their request runs is refused (403 or 404), so a new invitation never outlives its creator's Admin role (members/manage.ts revokes the Admin's open invitations in its own transaction and waits for this lock).
+- List: newest first by `(created_at, id)`; `limit` (default 50, 1 to 100) and an opaque `cursor` (the same keyset cursor as the audit log). Each item has `id`, `email`, `role`, `status`, `createdAt`, `expiresAt`, `acceptedAt`, `revokedAt` and `createdByUserId`. Never the token or its hash.
+- Revoke: one conditional `UPDATE ... WHERE accepted_at IS NULL AND revoked_at IS NULL`. It is not idempotent on purpose: revoking again, or revoking an accepted invitation, is `409 invitation_not_pending` and writes nothing (the end state is the same, but the caller learns that nothing changed and there is no second audit row). An invitation that only expired can be revoked. Another organisation's id and an unknown id are the same 404.
+- Preview and accept take the token in the request BODY, never in a URL (so it cannot land in an access log, a browser history or a Referer header). Every response of the API carries `Cache-Control: no-store` and `Referrer-Policy: no-referrer` (`src/middleware.ts`); tests check it on create, preview and accept, errors included. The request log records the route pattern only.
+- Accept calls `ps_identity.accept_invitation(hash, user)` for the user of the session. The function writes the audit rows itself; the API does not write them again.
+
+### Statuses
+
+| Status in the list | Meaning                                                                                             |
+| ------------------ | --------------------------------------------------------------------------------------------------- |
+| `accepted`         | `accepted_at` is set. Wins over every other state.                                                  |
+| `revoked`          | `revoked_at` is set (by an Admin, or because its creator lost the Admin role). Wins over `expired`. |
+| `expired`          | `expires_at` is not after the application clock.                                                    |
+| `pending`          | none of the above.                                                                                  |
+
+The list computes the status with the injected application clock. `preview_invitation` and `accept_invitation` use the database clock (`now()`); in production both are real time.
+
+| `accept_invitation` status                | API answer                                                                                                                                                                                                     |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accepted`                                | 200 `{ organizationId, role }`                                                                                                                                                                                 |
+| `already_accepted` (the same person)      | Never grants access by itself. `get_membership` is read on this request: a current member gets 200 with their CURRENT role; a person who was removed since gets 404 `not_found`, exactly like an unknown token |
+| `already_member`                          | 409 `already_member`; the error body has `details: { organizationId, role }` (they are members, so nothing is leaked)                                                                                          |
+| `not_found`                               | 404 `not_found`                                                                                                                                                                                                |
+| `expired` / `revoked`                     | 410 `invitation_expired` / 410 `invitation_revoked`                                                                                                                                                            |
+| `used` (someone else already accepted it) | 409 `invitation_used`                                                                                                                                                                                          |
+| `email_mismatch`                          | 403 `invitation_email_mismatch`                                                                                                                                                                                |
+
+The function checks in this order: unknown token, the same person again, email, used, revoked, expired, already a member. So a caller whose email does not match learns nothing about the invitation's state (a used invitation also gives `invitation_email_mismatch` to everyone but its user). `used` is reachable only by an account whose email differs from the acceptor's by case alone (Better Auth stores lower case and emails are unique, so normally it cannot happen); the tests make such an account with SQL.
+
+A removed or demoted Admin's unused invitations are revoked by P1-07 (`invitation.revoked_creator_lost_admin`): preview is then 404 and accept is `410 invitation_revoked` for the matching person.
+
+After a successful `accepted` the route runs `AFTER_ACCEPT_HOOKS` (`src/invitations/after-accept.ts`). That list has one entry, a deliberate no-op: the seam where P1-09 cancels the person's open reset links in their other organisations.
+
+### Rate limits
+
+Per client address, in memory, per process (`src/rate-limit.ts`, `ROUTE_LIMIT_DEFAULTS`). The key is the address Express reports (`req.ip`): with `TRUST_PROXY` unset the socket address, so a forged `X-Forwarded-For` changes nothing; with `TRUST_PROXY=N` the address N hops from the front. The limit is checked before the session or the body is read, so a signed-out flood is counted too. A blocked request is `429 rate_limited` in the contract error shape with `Retry-After`.
+
+| Route                          | Limit                         |
+| ------------------------------ | ----------------------------- |
+| `POST /v1/invitations/preview` | 30 per address per 10 minutes |
+| `POST /v1/invitations/accept`  | 10 per address per 10 minutes |
+
+CSRF: a request with a cookie session (accept) or with a `Cookie` header (preview) needs an `Origin` from `TRUSTED_ORIGINS`; a bearer request or a script without cookies does not.
+
+### Known limits (documented)
+
+- **Emails are not verified; having the link is the proof.** Anyone who holds an invitation token and whose account email equals the invited one can join. The API never checks that the person owns the mailbox. The Admin must send the link only to the right person.
+- The sign-up header check compares MASKED emails (`preview_invitation` never returns the full address), and `accept_invitation` compares the FULL email: a person with the same first character and domain can create an account but cannot join (ADR 0025).
+- Limits are per address and per process (see above); several instances multiply them.
+- A token for a deleted organisation is not reachable: `invitations.organization_id` references the organisation with `ON DELETE RESTRICT` and no route deletes an organisation.
+
+Tests: `src/routes/invitations.test.ts` (no database: declarations, schemas, permissions, rate limits with a forged `X-Forwarded-For`, log scan), `src/invitations/invitations.db.test.ts` (every route against the four roles, a non-member and a signed-out caller; every invitation case; simultaneous accepts, revokes and an accept racing a revoke; rollback when the audit row fails; the removed-person and removed-Admin cases) and `src/invitations/invitation-flow.db.test.ts` (the whole flow in invitation mode: bootstrap, invite, sign up, accept, change role, remove, 404 on the next request; sign-up succeeds but acceptance fails and the person retries). Both run directly and through the pooler.
+
 ## Audit log (P1-10, ADR 0015)
 
 Every change to identity data writes an audit row in the same transaction. The table is append-only (migrations 0003 to 0005: no UPDATE, DELETE or TRUNCATE for any role, and triggers that raise `42501` for the owner). The code is in `src/audit/`.
