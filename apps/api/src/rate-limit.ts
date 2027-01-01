@@ -7,6 +7,13 @@
 // The key is the client address Express reports (`req.ip`). With `trust proxy` off (the default) that is the socket
 // address and X-Forwarded-For is ignored; with a hop count N it is the address N hops from the front, read from the
 // right of X-Forwarded-For. Source: https://expressjs.com/en/guide/behind-proxies.html (checked 2026-12-30).
+//
+// Behind the web proxy (P1-12) every request arrives from the proxy's own address, so the proxy sends the visitor's
+// address in `x-ps-client-ip` together with the shared secret in `x-ps-proxy-secret`. `visitorAddress` believes the first
+// only when the second matches (constant time); otherwise nothing changes. TRUST_PROXY behaves exactly as before.
+import { createHash, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
+import { CLIENT_IP_HEADER, PROXY_SECRET_HEADER } from "@partnersync/contracts";
 import type { Request, RequestHandler } from "express";
 import { ApiError } from "./errors.js";
 
@@ -147,9 +154,47 @@ export function clientKey(ip: string | undefined): string {
   return parts === null ? ip : `${parts.slice(0, 4).join(":")}::/64`;
 }
 
-/** Throws ApiError rate_limited (429, with Retry-After) when the address is over the limit. */
-export function enforceRateLimit(limiter: RateLimiter, req: Pick<Request, "ip">): void {
-  const result = limiter.hit(clientKey(req.ip));
+/** SHA-256 of both sides, so the comparison takes the same time whatever the lengths and the first difference. */
+function secretsEqual(given: string, expected: string): boolean {
+  const a = createHash("sha256").update(given, "utf8").digest();
+  const b = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * The address a request is counted under (P1-12).
+ *
+ * - No `proxySecret` configured, no `x-ps-proxy-secret` header, or a header that does not match: exactly what Express
+ *   reports as `req.ip` (the socket address, or the address `TRUST_PROXY` hops from the front of X-Forwarded-For). A
+ *   visitor who sends `x-ps-client-ip` straight to the API therefore gets nothing for it.
+ * - The header matches the secret (only the web proxy knows it): the address in `x-ps-client-ip`, when it is a single
+ *   valid IPv4 or IPv6 address. The proxy took it from its own configured source, never from a header the visitor
+ *   wrote (apps/web/README.md). An invalid or repeated value falls back to `req.ip`.
+ *
+ * The secret is compared in constant time and never logged or echoed.
+ */
+export function visitorAddress(
+  req: Pick<Request, "ip" | "headers">,
+  proxySecret: string | undefined,
+): string | undefined {
+  if (proxySecret === undefined || proxySecret === "") return req.ip;
+  const given = req.headers[PROXY_SECRET_HEADER];
+  if (typeof given !== "string" || !secretsEqual(given, proxySecret)) return req.ip;
+  const claimed = req.headers[CLIENT_IP_HEADER];
+  if (typeof claimed !== "string" || claimed.length > 45 || isIP(claimed) === 0) return req.ip;
+  return claimed;
+}
+
+/**
+ * Throws ApiError rate_limited (429, with Retry-After) when the visitor is over the limit. `proxySecret` is
+ * `config.proxySecret`; it has no default, so a caller cannot forget it.
+ */
+export function enforceRateLimit(
+  limiter: RateLimiter,
+  req: Pick<Request, "ip" | "headers">,
+  proxySecret: string | undefined,
+): void {
+  const result = limiter.hit(clientKey(visitorAddress(req, proxySecret)));
   if (!result.allowed) {
     throw new ApiError("rate_limited", "Too many requests. Try again later.", {
       "Retry-After": String(result.retryAfterSeconds),
@@ -158,10 +203,13 @@ export function enforceRateLimit(limiter: RateLimiter, req: Pick<Request, "ip">)
 }
 
 /** Express middleware form of `enforceRateLimit`, for handlers mounted outside the declarations (Better Auth, P1-06). */
-export function rateLimitMiddleware(limiter: RateLimiter): RequestHandler {
+export function rateLimitMiddleware(
+  limiter: RateLimiter,
+  proxySecret: string | undefined,
+): RequestHandler {
   return (req, _res, next) => {
     try {
-      enforceRateLimit(limiter, req);
+      enforceRateLimit(limiter, req, proxySecret);
       next();
     } catch (error) {
       next(error);

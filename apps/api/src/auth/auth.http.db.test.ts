@@ -1,6 +1,8 @@
 // P1-06 over real HTTP: the real application as `composeApp` builds it (real Better Auth, the real session resolver, the
 // real mount) against a throwaway migrated database, directly and through the PgBouncer twin (transaction pooling, no
 // named prepared statements). Run with `pnpm test:db`. Everything is synthetic.
+import { randomBytes } from "node:crypto";
+import { CLIENT_IP_HEADER, PROXY_SECRET_HEADER } from "@partnersync/contracts";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { requestResetToken } from "./reset-token.js";
@@ -618,6 +620,35 @@ describe("rate limits on the credential endpoints, with the real Better Auth beh
       (l) => l["event"] === "auth.sign_in_failed" && l["reason"] === "rate_limited",
     );
     expect(limited.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("behind the web proxy: visitors the proxy names have separate allowances; a forged address without the secret does not (P1-12)", async () => {
+    const secret = randomBytes(36).toString("base64url");
+    const proxied = await createHarness({
+      env: { PROXY_SHARED_SECRET: secret },
+      limits: { signIn: { limit: 2, windowMs: 60_000 } },
+    });
+    try {
+      const attempt = (ip: string, given?: string) => {
+        const req = request(proxied.app)
+          .post("/v1/auth/sign-in/email")
+          .set("Content-Type", "application/json")
+          .set(CLIENT_IP_HEADER, ip);
+        if (given !== undefined) req.set(PROXY_SECRET_HEADER, given);
+        return req.send({ email: uniqueEmail(), password: "wrong-password-value-55" });
+      };
+      expect((await attempt("203.0.113.1", secret)).status).toBe(401);
+      expect((await attempt("203.0.113.1", secret)).status).toBe(401);
+      expect((await attempt("203.0.113.1", secret)).status).toBe(429);
+      expect((await attempt("203.0.113.2", secret)).status).toBe(401); // another visitor
+      // Without the secret the named address counts for nothing: the socket address has two attempts, then 429.
+      expect((await attempt("198.51.100.1")).status).toBe(401);
+      expect((await attempt("198.51.100.2", "wrong")).status).toBe(401);
+      expect((await attempt("198.51.100.3")).status).toBe(429);
+      expect(proxied.rawLog()).not.toContain(secret);
+    } finally {
+      await proxied.dispose();
+    }
   });
 
   it("sign-up has its own, lower limit", async () => {

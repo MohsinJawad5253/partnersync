@@ -90,6 +90,6 @@ Risks to carry into the design (the first two need a decision in P1-06 and P1-09
 - The public reset route creates a usable link for anyone who knows an email unless it is disabled. Disabling it works, but `GET /reset-password/:token` cannot be disabled by path and answers 302.
 - Sign-up gating validates the invitation in a hook but cannot consume it atomically (inferred, not tested). P1-08 must consume it in our own database function.
 - `transaction: true` is off by default for the dialect form of `database` and must be set.
-- Hosted behaviour is unproven: this was run on the local twin only. P1-13 checks it on the real poolers.
+- Hosted behaviour was unproven when this spike ran (local twin only). Update 2027-01-01: the owner's hosted run of the identity proof (P1-13, `docs/identity-proof.md`) passed through both Supabase poolers for the product's Better Auth setup; this spike itself was not re-run there.
 
 Recommended config to carry into P1-06 and P1-09: `database: { dialect, type: "postgres", schemaName: "ps_auth", transaction: true }`, `bearer({ requireSignature: true })`, `verification.storeIdentifier: "hashed"`, `disabledPaths` for `/request-password-reset` and `/reset-password`, sign-up gated in `databaseHooks.user.create.before`, no `session.cookieCache`, no `backgroundTasks.handler`, `revokeSessionsOnPasswordReset: true`. Session lifetime of 7 days sliding (`expiresIn`, `updateAge`) and telemetry off were not tested in the spike.

@@ -4,8 +4,14 @@
 node_modules/
 .turbo/
 dist/
+# Next.js (apps/web): build output and the file `next dev` and `next build` write
+.next/
+next-env.d.ts
 coverage/
 *.tsbuildinfo
+# Playwright output of the local browser suite (apps/web/e2e): reports, artifacts, the servers' log
+test-results/
+playwright-report/
 # secrets and private data (never commit real MOUs or credentials)
 .env
 .env.*
@@ -19,3 +25,6 @@ private-data/
 # private context kept outside the repo (names real organisations)
 docs/PROJECT_CONTEXT.md
 **/PROJECT_CONTEXT*
+
+# written by Next.js itself when its server starts (agent rules text); not ours to commit
+apps/web/AGENTS.md

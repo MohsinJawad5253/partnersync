@@ -34,7 +34,12 @@ import {
   type OrgContext,
   type ResolvedSession,
 } from "../pipeline.js";
-import { enforceRateLimit, type RateLimiter, type RouteLimitName } from "../rate-limit.js";
+import {
+  enforceRateLimit,
+  visitorAddress,
+  type RateLimiter,
+  type RouteLimitName,
+} from "../rate-limit.js";
 
 export type AuthMode = "public" | "session" | "org";
 export type HttpMethod = "get" | "post" | "put" | "patch" | "delete";
@@ -232,6 +237,7 @@ async function run(
     enforceRateLimit(
       typeof route.rateLimit === "string" ? deps.routeLimits[route.rateLimit] : route.rateLimit,
       req,
+      deps.config.proxySecret,
     );
   }
 
@@ -272,7 +278,7 @@ async function run(
     query,
     body,
     requestId: getRequestId(res),
-    ip: req.ip ?? "unknown",
+    ip: visitorAddress(req, deps.config.proxySecret) ?? "unknown",
     deps,
     setHeader: (name: string, value: string) => void res.setHeader(name, value),
     ...(session !== null ? { session } : {}),

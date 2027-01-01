@@ -1,0 +1,25 @@
+# A second local PgBouncer, in SESSION mode, for the rehearsal of the identity proof (P1-13). The compose file of the
+# repository already runs one in TRANSACTION mode (port 6432); Supabase offers both modes of its shared pooler (session on
+# port 5432, transaction on port 6543), and the proof checks both. Development only: the passwords are not secrets.
+#
+# Start it next to the existing services (it is merged into the same project, so it reaches `postgres` by name):
+#   docker compose -f docker-compose.yml -f tools/identity-proof/pgbouncer-session.compose.yml up -d pgbouncer-session
+# Stop it again:
+#   docker compose -f docker-compose.yml -f tools/identity-proof/pgbouncer-session.compose.yml rm -sf pgbouncer-session
+# Same image (pinned by digest, ADR 0021) and same login as the transaction pooler; only the pool mode and port differ.
+services:
+  pgbouncer-session:
+    image: edoburu/pgbouncer@sha256:60da975e9d47dd4785df5f855ee803dd54a185cc9509a6c81497b18756cabc08
+    environment:
+      DATABASE_URL: postgres://pgbouncer_auth:pgb-auth-dev-only@postgres:5432
+      AUTH_TYPE: scram-sha-256
+      AUTH_USER: pgbouncer_auth
+      AUTH_DBNAME: partnersync
+      AUTH_QUERY: SELECT usename, passwd FROM public.pgbouncer_get_auth($$1)
+      POOL_MODE: session
+      DEFAULT_POOL_SIZE: "5"
+      MAX_CLIENT_CONN: "100"
+    ports: ["127.0.0.1:6433:5432"]
+    depends_on:
+      postgres:
+        condition: service_healthy

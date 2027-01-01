@@ -26,6 +26,12 @@ export interface Config {
   readonly signupMode: SignupMode;
   /** Express `trust proxy` hop count, or false (the default) when nothing in front of the API is trusted. */
   readonly trustProxy: number | false;
+  /**
+   * The secret the web proxy (apps/web) sends in `x-ps-proxy-secret`. When set, a request that carries it may name the
+   * visitor's address in `x-ps-client-ip`, and the rate limits count that address (rate-limit.ts). Undefined: the
+   * header is ignored. Never logged, never echoed.
+   */
+  readonly proxySecret: string | undefined;
   readonly logLevel: LogLevel;
 }
 
@@ -116,6 +122,8 @@ const rawEnv = z.object({
     })
     .transform(Number)
     .default(0),
+  // Optional. Checked further down: in production it must be at least 32 bytes and not repetitive.
+  PROXY_SHARED_SECRET: z.string({ error: "PROXY_SHARED_SECRET must be text" }).optional(),
   LOG_LEVEL: z
     .enum(LOG_LEVELS, { error: `LOG_LEVEL must be one of ${LOG_LEVELS.join(", ")}` })
     .default("info"),
@@ -161,6 +169,16 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     if (!raw.BASE_URL.startsWith("https://"))
       issues.push("BASE_URL must be https when PS_ENV=production");
   }
+  if (
+    raw.PS_ENV === "production" &&
+    raw.PROXY_SHARED_SECRET !== undefined &&
+    (Buffer.byteLength(raw.PROXY_SHARED_SECRET, "utf8") < 32 ||
+      isRepetitive(raw.PROXY_SHARED_SECRET))
+  ) {
+    issues.push(
+      "PROXY_SHARED_SECRET must be at least 32 bytes of random text and not repetitive when PS_ENV=production (for example `openssl rand -base64 48`)",
+    );
+  }
   if (issues.length > 0) throw new ConfigError(issues);
 
   return Object.freeze({
@@ -173,6 +191,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     trustedOrigins: Object.freeze(trustedOrigins),
     signupMode: raw.SIGNUP_MODE,
     trustProxy: raw.TRUST_PROXY === 0 ? false : raw.TRUST_PROXY,
+    proxySecret: raw.PROXY_SHARED_SECRET,
     logLevel: raw.LOG_LEVEL,
   });
 }

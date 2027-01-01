@@ -1,6 +1,6 @@
 # 0025 Identity API conventions and the grants that go with them
 
-- Status: proposed (the owner reviews it with pull request B)
+- Status: accepted (by the owner, 2026-12-30, after pull request B was merged as PR 4, c4eda9a; the one-transaction reset-use design in the first draft was replaced by the claim-first design below before acceptance)
 - Date: 2026-12-30
 
 ## Context

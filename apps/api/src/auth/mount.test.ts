@@ -1,6 +1,8 @@
 // The checks the mount brings for everything under /v1/auth (auth/mount.ts): rate limit, CSRF origin check, body rules,
 // failure logging. Better Auth is replaced by a small fake handler here, so these tests need no database; the real
 // library behind the same mount is exercised in auth.http.db.test.ts.
+import { randomBytes } from "node:crypto";
+import { CLIENT_IP_HEADER, PROXY_SECRET_HEADER } from "@partnersync/contracts";
 import type { Express } from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
@@ -26,6 +28,7 @@ function build(
     status?: (url: string) => number;
     limits?: Partial<AuthLimits>;
     now?: () => number;
+    proxySecret?: string;
   } = {},
 ) {
   const seen: Seen[] = [];
@@ -51,7 +54,7 @@ function build(
     mountBeforeBody: (app: Express) =>
       mountAuth(app, {
         auth: fakeAuth as never,
-        config: { trustedOrigins: [ORIGIN] },
+        config: { trustedOrigins: [ORIGIN], proxySecret: options.proxySecret },
         logger,
         ...(options.limits !== undefined ? { limits: options.limits } : {}),
         ...(options.now !== undefined ? { now: options.now } : {}),
@@ -124,6 +127,65 @@ describe("rate limit", () => {
       expect((await from("203.0.113.9", `10.0.0.${i}`)).status).toBe(200);
     expect((await from("203.0.113.9", "10.1.1.1")).status).toBe(429); // same client, new spoof: still limited
     expect((await from("203.0.113.10")).status).toBe(200); // another client has its own window
+  });
+
+  describe("behind the web proxy (PROXY_SHARED_SECRET, P1-12)", () => {
+    const secret = randomBytes(36).toString("base64url");
+    const viaProxy = (req: request.Test, ip: string, given: string = secret) =>
+      req.set(PROXY_SECRET_HEADER, given).set(CLIENT_IP_HEADER, ip);
+    /** One request for each limited endpoint family of the mount. */
+    const endpoints: [keyof AuthLimits, (app: Express) => request.Test][] = [
+      ["signIn", (app) => request(app).post("/v1/auth/sign-in/email")],
+      ["signUp", (app) => request(app).post("/v1/auth/sign-up/email")],
+      ["changePassword", (app) => request(app).post("/v1/auth/change-password")],
+      ["session", (app) => request(app).get("/v1/auth/get-session")],
+    ];
+
+    it.each(endpoints)(
+      "%s: visitors behind the proxy have separate allowances, and a forged address gets no fresh one",
+      async (name, make) => {
+        const { app } = build({
+          proxySecret: secret,
+          limits: { [name]: { limit: 2, windowMs: 60_000 } },
+        });
+        const hit = (ip: string, given?: string) =>
+          viaProxy(make(app).set("Content-Type", JSON_TYPE).send({}), ip, given);
+        expect((await hit("203.0.113.1")).status).toBe(200);
+        expect((await hit("203.0.113.1")).status).toBe(200);
+        expect((await hit("203.0.113.1")).status).toBe(429);
+        // Another visitor has a window of its own.
+        expect((await hit("203.0.113.2")).status).toBe(200);
+        // A visitor who sends x-ps-client-ip WITHOUT the secret, or with a wrong one, is counted as the socket address
+        // (the proxy's own, in this test the supertest client): the forged value gives nothing.
+        const direct = async (ip: string, given?: string) => {
+          const req = make(app).set("Content-Type", JSON_TYPE).set(CLIENT_IP_HEADER, ip);
+          if (given !== undefined) req.set(PROXY_SECRET_HEADER, given);
+          return (await req.send({})).status;
+        };
+        expect(await direct("198.51.100.1")).toBe(200);
+        expect(await direct("198.51.100.2", "wrong-secret")).toBe(200);
+        expect(await direct("198.51.100.3", secret.slice(0, -1))).toBe(429);
+        expect(await direct("198.51.100.4")).toBe(429);
+      },
+    );
+
+    it("without a configured secret the headers are ignored, whatever they say", async () => {
+      const { app } = build({ limits });
+      for (let i = 0; i < 3; i += 1)
+        expect((await viaProxy(signIn(app), `203.0.113.${i}`)).status).toBe(200);
+      expect((await viaProxy(signIn(app), "203.0.113.99")).status).toBe(429);
+    });
+
+    it("the secret and the visitor address are not logged or echoed", async () => {
+      const { app, rawLog } = build({ proxySecret: secret, limits });
+      const responses = [];
+      for (let i = 0; i < 4; i += 1) responses.push(await viaProxy(signIn(app), "203.0.113.77"));
+      const echoed = JSON.stringify(responses.map((r) => [r.headers, r.body, r.text]));
+      for (const text of [echoed, rawLog()]) {
+        expect(text).not.toContain(secret);
+        expect(text).not.toContain("203.0.113.77");
+      }
+    });
   });
 
   it("each endpoint family has its own limit", async () => {

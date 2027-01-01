@@ -41,6 +41,12 @@ export function registerValue(value) {
   add(value);
 }
 
+// Registers several values at once (P1-13: passwords, bearer tokens, cookie values and made-up email addresses that
+// the identity proof creates at run time). Values shorter than 4 characters are ignored, as in registerValue.
+export function registerValues(...values) {
+  for (const v of values) add(v);
+}
+
 export function redact(text) {
   let out = String(text);
   for (const s of [...secrets].sort((a, b) => b.length - a.length))
@@ -51,6 +57,14 @@ export function redact(text) {
     /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g,
     "<redacted-token>",
   );
+  // P1-13: other secret shapes the identity proof could meet. An email address, an Authorization bearer value and a
+  // cookie that holds a session or a token are removed even when nobody registered them.
+  out = out.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer <redacted>");
+  out = out.replace(
+    /\b(?:__Secure-|__Host-)?[A-Za-z0-9_.-]*(?:session|token)[A-Za-z0-9_.-]*=[^;\s,]+/gi,
+    "<redacted-cookie>",
+  );
+  out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, "<redacted-email>");
   return out;
 }
 
