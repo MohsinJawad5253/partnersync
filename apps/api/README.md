@@ -122,7 +122,7 @@ unset BOOTSTRAP_ADMIN_PASSWORD BOOTSTRAP_DATABASE_URL
 - Better Auth's passwords use its default scrypt settings; the minimum length is 12, the maximum 128.
 - Better Auth's own error bodies differ from the contract shape (`{ code, message }`).
 - The reset token lifetime is one hour, Better Auth's own default. P1-09 did not change it: `create-auth.ts` writes the same number out (`resetPasswordTokenExpiresIn: RESET_TOKEN_LIFETIME_SECONDS`), a test asserts it, and a reset link expires at the same moment as the token behind it.
-- Hosted behaviour through the real Supabase poolers is proven in P1-13, not here.
+- Hosted behaviour through the real Supabase poolers is checked by the identity proof (P1-13, `docs/identity-proof.md`; passed on one free project on 2027-01-01), not by these tests.
 
 ## Extension point for Better Auth
 

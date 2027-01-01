@@ -2,7 +2,7 @@
 
 You run this yourself, in a normal Terminal window, not inside Claude Code. Claude never sees the hosted values. The proof prints no URL, password, host, project reference, token, cookie or email address; you paste only its output. It is the Phase 1 sibling of `docs/supabase-proof.md` and uses the same method: a secrets file outside the repository, agent sessions closed, the whole file deleted after a pass.
 
-Built in P1-13. **Not yet run against Supabase**: it was rehearsed only on the local twin (see "Local rehearsal"). The first hosted run is yours.
+Built in P1-13, rehearsed on the local twin (see "Local rehearsal") and **run by the owner on Supabase on commit d588f21: `ALL PASSED`, 97 checks, run `8e684a7e`, Postgres 17.12, through the session pooler and the transaction pooler** (result reported on 2027-01-01; see "What the hosted run settled").
 
 ## What it proves
 
@@ -96,7 +96,7 @@ Stop, keep the whole output, delete the secrets file, then send the output to Cl
 - **`REFUSED: ...` (exit 3).** See "The refusal rule". Nothing was changed.
 - **A login fails with `28P01` (password authentication failed) right after the `INFO ... its password was set` line.** The shared pooler may need a moment. The proof already retries 8 times. If it still fails, run it again once (this is what worked in Phase 0; not a verified remedy). If it fails again, send the output.
 - **`ECONNREFUSED`, a timeout or `ENOTFOUND` with `<redacted>` in place of the host.** The pooler host or port in the file is wrong or your network blocks it. Use `--check-file` and compare with the Connect panel.
-- **`FAIL` lines.** Send the output. A FAIL about the Data API roles or the inventory on a hosted project can be a hosted default that differs from the local twin (see "Unverified").
+- **`FAIL` lines.** Send the output. The Data API roles check passed on the one hosted project it has run on; a FAIL about it or about the inventory would mean a hosted default differs from what that project had.
 - **`RUN STOPPED BY AN ERROR`.** The proof hit an unexpected error. The run left made-up data behind (recognised, harmless). Send the output; later `--cleanup-only` removes the people and memberships.
 
 ## Local rehearsal
@@ -133,14 +133,24 @@ node tools/identity-proof/run.mjs local --reset                       # [drops e
 
 A `*.db.test.ts` version of the rehearsal is not part of `pnpm test:db`: the proof starts the built API (`apps/api/dist`) and the CI database job does not build that package, and it needs the second PgBouncer for a full session-mode check. The pure parts (file parsing and permissions, the refusal rule, markers, redaction of every printed line, the command line) have unit tests that run in `pnpm check` (`tools/identity-proof/*.test.mjs`, run through `pnpm test`), without Docker or a database.
 
-## Unverified (could not be checked without the hosted project)
+## What the hosted run settled (owner's run on d588f21, reported 2027-01-01)
 
-- That the hosted `postgres` role may `SET ROLE partnersync_definer` the way the local admin can (migration 0001 grants it with the SET option; the proof reads organisations through that role for the refusal rule). If it cannot, the proof stops with `REFUSED: the identity tables could not be inspected` and changes nothing.
-- What the shared pooler answers for a role that has no password yet (the proof treats any non-network refusal as "set the password and retry").
-- Whether Supabase's default privileges give `anon` or `authenticated` anything on the new schemas (the proof fails if they hold USAGE on a schema or any privilege on a table; EXECUTE on a function without USAGE on its schema is only reported). Whether the hosted `postgres` has BYPASSRLS or membership in predefined data roles (the proof is written not to depend on either; `audit_log` is checked from its ACL, not by `has_table_privilege`).
-- The pooler's client limits with the connections the proof opens (at most about 12 at a time per mode: the admin, the bootstrap script, the proof's own checks and the API's two small pools).
-- That the proof runs unchanged against the SESSION-mode PgBouncer of the rehearsal until the second container is started and the rehearsal is repeated.
+One run on one free Supabase project (Postgres 17.12), run id `8e684a7e`, `ALL PASSED`, 97 checks, cleanup left 0 made-up people and 0 memberships. What it settled, and only what it tested:
 
-Reset links (the `verification` table of Better Auth) are not exercised here: a failed run could leave a hashed token row that cannot be attributed to a run, which would break the refusal rule. They are covered by the P1-09 tests on the local twin; a hosted check can be added later with a safe way to attribute those rows.
+- All seven migrations applied as the non-superuser admin (`postgres`), and a second run applied nothing.
+- The first login of the app role was refused with `28P01` (its Phase 0 password differed from the new one in the file) and the first login of the auth role with `XX000` (no password yet). In both cases the proof set the password from the secrets file and the login then worked, through both poolers. So a new `APP_PASSWORD` in the file is enough, and the proof handles a pooler that answers `XX000` for a role without a password.
+- Every check in "What it proves" passed on the hosted project, through both poolers: the roles and their attributes, ownership, the six functions and who may execute them, the append-only `audit_log`, the two CI inventory checks, the Data API roles `anon` and `authenticated` (no privilege on the identity schemas), the app role with a pool of one connection, the auth role, and the whole invitation path through the real API application.
+- The admin could assume `partnersync_definer` (the code reads organisations through it after the migrations and again at cleanup, and the run neither stopped nor refused).
+- The hosted pooler accepted the connections the proof opens (at most about 12 per mode) on this project at that time.
+
+## Still unverified
+
+- The refusal rule against data that is already on a hosted project: this run found an empty project (no identity tables before the migrations), so the refusal was tested only on the local twin.
+- A second hosted run (a rerun after a failed run) and `--cleanup-only` on the hosted project.
+- The `drop schema ... cascade` statement in "Cleanup, and what stays behind" (not tested anywhere).
+- Whether Supabase's defaults change later; the run reflects one project on one day.
+- Before any public demo, start from a fresh Supabase project: the cleanup keeps organisations, invitations and audit rows (the owner's decision, 2027-01-01).
+
+Reset links (the `verification` table of Better Auth) are not exercised here: a failed run could leave a hashed token row that cannot be attributed to a run, which would break the refusal rule. They are covered by the P1-09 tests on the local twin and not tested on the hosted project; a hosted check can be added later with a safe way to attribute those rows. The same goes for password change and the 7-day sliding session expiry: local tests only.
 
 Sources: `docs/supabase-proof.md` (the Supabase connection types, read 2026-12-30), `packages/db/README.md`, `decisions/0024-identity-data-model.md`, `decisions/0025-identity-api-conventions.md`, `apps/api/README.md`, and the code under `tools/identity-proof/`.
